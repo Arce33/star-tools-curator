@@ -52,6 +52,22 @@ class EvilPluginTest(unittest.TestCase):
         self.assertGreater(sum(self.result["noise_counts"].values()), 0)
 
 
+class PythonPackageTest(unittest.TestCase):
+    """setup.py cmdclass commands are install-time code (issue #3)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result = run(os.path.join(FIXTURES, "python-package"))
+
+    def test_setup_py_commands_in_lifecycle_scripts(self):
+        scripts = self.result["components"]["lifecycle_scripts"]
+        self.assertEqual({s["script"] for s in scripts}, {"install", "develop", "egg_info"})
+        self.assertTrue(all(s["file"] == "setup.py" for s in scripts))
+
+    def test_cmdclass_signal(self):
+        self.assertIn("setup_py_cmdclass", kinds(self.result, "medium"))
+
+
 class MultiAgentTest(unittest.TestCase):
     """Formats of agents other than Claude Code: Codex, Cursor, OpenCode, Gemini CLI."""
 

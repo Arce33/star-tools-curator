@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `scan.py` reports install-time code in Python packages under lifecycle scripts: custom `setup.py` `cmdclass` commands such as `install`, `develop` and `egg_info`, plus module-level code.
+
 ## 0.2.0
 
 Works with any coding agent, not only Claude.

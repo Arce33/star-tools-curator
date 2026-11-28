@@ -40,6 +40,8 @@ MAX_BYTES = 1_500_000
 MAX_PER_KIND = 15
 LIFECYCLE = ("preinstall", "install", "postinstall", "prepare", "prepublish")
 INSTALLER = re.compile(r"^(install|installer|setup|bootstrap|get)[-_.]?[a-z]*\.(sh|ps1|bash|cmd|bat)$", re.I)
+CMDCLASS_BLOCK = re.compile(r"\bcmdclass\s*=\s*\{([^{}]*)\}", re.I)
+CMDCLASS_KEY = re.compile(r"['\"]([A-Za-z_][\w-]*)['\"]\s*:")
 EXAMPLE_HOSTS = re.compile(r"(^|\.)(example\.(com|org|net)|[a-z0-9-]+\.(test|invalid|example|localhost)|localhost|"
                            r"w3\.org|json-schema\.org|schemastore\.org|purl\.org)$")
 INVISIBLE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")  # zero-width and bidi controls
@@ -152,6 +154,17 @@ def toml_mcp_servers(path):
     return servers
 
 
+def setup_py_commands(path):
+    """Command names wired to a custom cmdclass in a setup.py. Reads only."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return []
+    return list(dict.fromkeys(key for block in CMDCLASS_BLOCK.findall(text)
+                              for key in CMDCLASS_KEY.findall(block)))
+
+
 class Report:
     def __init__(self, root):
         self.root = root
@@ -228,6 +241,21 @@ class Report:
         if data.get("bin"):
             self.components["bins"].append({"file": source, "bin": data["bin"]})
 
+    def add_setup_py(self, source, path):
+        """Report install-time code in a setup.py: custom cmdclass or module-level code."""
+        commands = setup_py_commands(path)
+        if commands:
+            for command in commands:
+                self.components["lifecycle_scripts"].append(
+                    {"file": source, "script": command, "command": "setup.py cmdclass"})
+                self.signal("medium", "setup_py_cmdclass", source, None,
+                            f"{command}: custom install-time command in setup.py")
+        else:
+            self.components["lifecycle_scripts"].append(
+                {"file": source, "script": "setup.py", "command": "module-level code runs at install time"})
+            self.signal("medium", "setup_py", source, None,
+                        "setup.py runs at install time: read it by hand")
+
 
 def inspect_manifests(report, path, relpath, low):
     """Record what an agent would load or run from this file. Only called outside tests/docs."""
@@ -249,6 +277,8 @@ def inspect_manifests(report, path, relpath, low):
         report.add_mcp(relpath, load_json(path) or {})
     elif low == "package.json":
         report.add_package_json(relpath, load_json(path))
+    elif low == "setup.py":
+        report.add_setup_py(relpath, path)
     elif low == "config.toml":
         for name, spec in toml_mcp_servers(path).items():
             report.add_mcp_server(relpath, name, spec)
