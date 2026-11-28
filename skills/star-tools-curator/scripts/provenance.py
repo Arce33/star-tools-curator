@@ -45,7 +45,8 @@ def github_slug(url):
     match = re.search(r"github\.com[/:]([^/\s]+)/([^/\s#?]+)", url or "")
     if not match:
         return None
-    return f"{match.group(1)}/{re.sub(r'\.git$', '', match.group(2))}".lower()
+    repo = re.sub(r"\.git$", "", match.group(2))
+    return f"{match.group(1)}/{repo}".lower()
 
 
 def check_repo(name, report):
