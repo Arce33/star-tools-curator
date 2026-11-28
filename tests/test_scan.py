@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -109,6 +110,77 @@ class SkillFrontmatterTest(unittest.TestCase):
         self.assertEqual(scan.skill_frontmatter([]), {})
         self.assertEqual(scan.skill_frontmatter(["# Just a heading", "allowed-tools: Bash"]), {})
         self.assertEqual(scan.skill_frontmatter(["---", "name: unfinished"]), {})
+
+
+class PythonPackageTest(unittest.TestCase):
+    """setup.py cmdclass commands and non-trivial module-level code (issue #3)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result = run(os.path.join(FIXTURES, "python-package"))
+
+    def _scan_setup(self, source):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with open(os.path.join(temp_dir, "setup.py"), "w", encoding="utf-8") as handle:
+                handle.write(textwrap.dedent(source).lstrip())
+            return run(temp_dir)
+
+    def test_setup_py_commands_in_lifecycle_scripts(self):
+        scripts = self.result["components"]["lifecycle_scripts"]
+        self.assertEqual({s["script"] for s in scripts}, {"install", "develop", "egg_info"})
+        self.assertTrue(all(s["file"] == "setup.py" for s in scripts))
+
+    def test_cmdclass_signal(self):
+        self.assertIn("setup_py_cmdclass", kinds(self.result, "medium"))
+        self.assertNotIn("setup_py", kinds(self.result, "medium"))
+
+    def test_ordinary_setup_py_is_not_flagged(self):
+        result = self._scan_setup("""
+            from setuptools import setup
+
+            NAME = "example"
+            VERSION = "1.0"
+            PACKAGES = ["example"]
+
+            def helper():
+                return VERSION
+
+            class Custom:
+                pass
+
+            if __name__ == "__main__":
+                setup(name=NAME, version=VERSION, packages=PACKAGES)
+            """)
+        self.assertFalse(kinds(result) & {"setup_py", "setup_py_cmdclass"})
+        self.assertEqual([], result["components"]["lifecycle_scripts"])
+
+    def test_non_trivial_module_level_code_is_flagged(self):
+        result = self._scan_setup("""
+            import os
+            from setuptools import setup
+            os.system("echo install hook")
+            setup(name="example")
+            """)
+        self.assertIn("setup_py", kinds(result, "medium"))
+        signals = [s for s in result["signals"] if s["kind"] == "setup_py"]
+        self.assertEqual([3], [s["line"] for s in signals])
+        scripts = result["components"]["lifecycle_scripts"]
+        self.assertIn("setup.py", {s["script"] for s in scripts})
+
+    def test_dynamic_cmdclass_is_reported_as_cmdclass_not_module_code(self):
+        for expression in ("cmds", "get_cmdclass()"):
+            with self.subTest(expression=expression):
+                result = self._scan_setup(f"""
+                    from setuptools import setup
+                    from example_build import cmds, get_cmdclass
+
+                    setup(name="example", cmdclass={expression})
+                    """)
+                self.assertIn("setup_py_cmdclass", kinds(result, "medium"))
+                self.assertNotIn("setup_py", kinds(result, "medium"))
+                scripts = result["components"]["lifecycle_scripts"]
+                self.assertIn({"file": "setup.py", "script": "setup.py",
+                               "command": "custom cmdclass defined dynamically"}, scripts)
 
 
 class MultiAgentTest(unittest.TestCase):

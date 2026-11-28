@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `scan.py` parses `setup.py` with `ast` and reports install-time code under lifecycle scripts: custom `cmdclass` commands such as `install`, `develop` and `egg_info` (including non-literal `cmdclass`), plus non-trivial module-level statements beyond imports, simple assignments, definitions and `setup(...)`.
+
 ## 0.4.0
 
 Thanks to @yogeshchoudhary555.

@@ -16,6 +16,7 @@ data, not behavior. A clean scan is not a guarantee; it tells you where to
 read by hand.
 """
 import argparse
+import ast
 import json
 import os
 import re
@@ -240,6 +241,100 @@ def toml_mcp_servers(path):
     return servers
 
 
+def _call_name(node):
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _is_setup_call(node):
+    return isinstance(node, ast.Call) and _call_name(node.func) == "setup"
+
+
+def _is_simple_expr(node):
+    """True when an expression contains nothing that runs code at parse time."""
+    unsafe = (ast.Call, ast.Await, ast.Yield, ast.YieldFrom, ast.Lambda, ast.NamedExpr,
+              ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    return not any(isinstance(child, unsafe) for child in ast.walk(node))
+
+
+def _is_simple_statement(stmt):
+    if isinstance(stmt, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
+        return True  # module docstring
+    if isinstance(stmt, ast.Assign):
+        return _is_simple_expr(stmt.value) and all(_is_simple_expr(target) for target in stmt.targets)
+    if isinstance(stmt, ast.AnnAssign):
+        value_ok = stmt.value is None or _is_simple_expr(stmt.value)
+        return value_ok and _is_simple_expr(stmt.annotation) and _is_simple_expr(stmt.target)
+    return False
+
+
+def _cmdclass_info(call):
+    """Return (command names, dynamic) for the cmdclass keyword of a setup() call."""
+    commands, dynamic = [], False
+    for keyword in call.keywords:
+        if keyword.arg != "cmdclass":
+            continue
+        if not isinstance(keyword.value, ast.Dict):
+            dynamic = True
+            continue
+        for key in keyword.value.keys:
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                commands.append(key.value)
+            elif key is not None:
+                dynamic = True  # **mapping or computed key
+    return commands, dynamic
+
+
+def analyze_setup_py(path):
+    """Parse setup.py without running it.
+
+    Returns (cmdclass commands, dynamic cmdclass, module-level statement lines).
+    Ordinary setup.py files only import, assign simple values, define
+    functions/classes and call setup(); anything else runs at install time.
+    """
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return [], False, []
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return [], False, []
+
+    commands, dynamic, module_lines = [], False, []
+
+    def visit(statements):
+        nonlocal dynamic
+        for stmt in statements:
+            if _is_simple_statement(stmt):
+                continue
+            if isinstance(stmt, ast.Expr) and _is_setup_call(stmt.value):
+                found, is_dynamic = _cmdclass_info(stmt.value)
+                commands.extend(found)
+                dynamic = dynamic or is_dynamic
+                continue
+            if (isinstance(stmt, ast.If) and not stmt.orelse
+                    and isinstance(stmt.test, ast.Compare)
+                    and isinstance(stmt.test.left, ast.Name)
+                    and stmt.test.left.id == "__name__"
+                    and len(stmt.test.comparators) == 1
+                    and isinstance(stmt.test.comparators[0], ast.Constant)
+                    and stmt.test.comparators[0].value == "__main__"):
+                # Conventional main guard: inspect its body with the same rules.
+                visit(stmt.body)
+                continue
+            module_lines.append(stmt.lineno)
+
+    visit(tree.body)
+    return list(dict.fromkeys(commands)), dynamic, module_lines
+
+
 class Report:
     def __init__(self, root):
         self.root = root
@@ -319,6 +414,32 @@ class Report:
         if data.get("bin"):
             self.components["bins"].append({"file": source, "bin": data["bin"]})
 
+    def add_setup_py(self, source, path):
+        """Report install-time code in a setup.py: custom cmdclass or module-level code."""
+        commands, dynamic_cmdclass, module_lines = analyze_setup_py(path)
+        for command in commands:
+            self.components["lifecycle_scripts"].append(
+                {"file": source, "script": command, "command": "setup.py cmdclass"})
+            self.signal("medium", "setup_py_cmdclass", source, None,
+                        f"{command}: custom install-time command in setup.py")
+        if dynamic_cmdclass:
+            self.components["lifecycle_scripts"].append(
+                {"file": source, "script": "setup.py", "command": "custom cmdclass defined dynamically"})
+            self.signal("medium", "setup_py_cmdclass", source, None,
+                        "setup.py cmdclass is not a literal dict: read which commands run at install time")
+        if module_lines:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as handle:
+                    lines = handle.read().splitlines()
+            except OSError:
+                lines = []
+            self.components["lifecycle_scripts"].append(
+                {"file": source, "script": "setup.py", "command": "module-level code runs at install time"})
+            for lineno in module_lines:
+                snippet = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else ""
+                self.signal("medium", "setup_py", source, lineno,
+                            "setup.py module-level code runs at install time: " + (snippet or "read it by hand"))
+
 
 def inspect_manifests(report, path, relpath, low):
     """Record what an agent would load or run from this file. Only called outside tests/docs."""
@@ -340,6 +461,8 @@ def inspect_manifests(report, path, relpath, low):
         report.add_mcp(relpath, load_json(path) or {})
     elif low == "package.json":
         report.add_package_json(relpath, load_json(path))
+    elif low == "setup.py":
+        report.add_setup_py(relpath, path)
     elif low == "config.toml":
         for name, spec in toml_mcp_servers(path).items():
             report.add_mcp_server(relpath, name, spec)
