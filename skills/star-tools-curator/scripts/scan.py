@@ -8,8 +8,9 @@ agent: plugin and extension manifests (Claude Code, Codex, Gemini CLI),
 hooks (Claude Code, Codex, Cursor), MCP servers (.mcp.json, Cursor and
 VS Code mcp.json, OpenCode opencode.json, Codex config.toml, Gemini
 extensions), OpenCode code plugins, agent instruction files (AGENTS.md,
-CLAUDE.md, GEMINI.md, Cursor rules...), skills, lifecycle scripts and
-installers. Then it flags risky patterns. Hits inside tests, docs,
+CLAUDE.md, GEMINI.md, Cursor rules...), skills (including tool grants and
+hooks declared in their frontmatter), lifecycle scripts and installers.
+Then it flags risky patterns. Hits inside tests, docs,
 examples and fixtures are counted apart as "noise": they are usually test
 data, not behavior. A clean scan is not a guarantee; it tells you where to
 read by hand.
@@ -32,6 +33,8 @@ CODE_EXT = TEXT_EXT - {".md", ".mdc", ".txt", ".html"}
 INSTRUCTION_FILES = {"skill.md", "agents.md", "claude.md", "gemini.md", "copilot-instructions.md", ".cursorrules",
                      ".windsurfrules", ".clinerules"}
 INSTRUCTION_DIRS = ("/agents/", "/commands/", "/skills/", "/prompts/", "/rules/", "/workflows/")
+# Frontmatter key -> signal kind and severity. A skill can grant itself tools or register hooks just by being loaded.
+SKILL_FRONTMATTER = (("hooks", "skill_hooks", "medium"), ("allowed-tools", "skill_allowed_tools", "low"))
 PLUGIN_MANIFESTS = {".claude-plugin/plugin.json": "Claude Code", ".codex-plugin/plugin.json": "Codex",
                     "gemini-extension.json": "Gemini CLI"}
 MARKETPLACES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
@@ -96,6 +99,35 @@ def is_agent_text(relpath):
     return name.endswith(".md") and any(d in f"/{low}" for d in INSTRUCTION_DIRS)
 
 
+def skill_frontmatter(lines):
+    """Read the top-level declarations in a SKILL.md YAML frontmatter block.
+
+    Standard library only: the block between the first two `---` lines is
+    enough. Values stay raw text (nested entries are appended); we only need
+    to know which keys are declared and show a short excerpt of them.
+    """
+    if not lines or lines[0].strip() != "---":
+        return {}
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        return {}
+    keys = {key for key, _, _ in SKILL_FRONTMATTER}
+    found, current = {}, None
+    for line in lines[1:end]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if line[0].isspace():  # nested entry or continuation of the current key
+            if current in found:
+                found[current] += " " + stripped
+            continue
+        key, sep, value = line.partition(":")
+        current = key.strip() if sep else None
+        if current in keys:
+            found[current] = value.strip()
+    return found
+
+
 def load_json(path):
     try:
         with open(path, encoding="utf-8-sig") as handle:
@@ -157,7 +189,7 @@ class Report:
         self.root = root
         self.components = {"plugins": [], "marketplaces": [], "skills": [], "instruction_files": [], "hooks": [],
                            "mcp_servers": [], "agent_code_plugins": [], "lifecycle_scripts": [], "bins": [],
-                           "installers": []}
+                           "installers": [], "skill_frontmatter": []}
         self.signals, self.noise, self.hosts = [], Counter(), Counter()
         self._per_kind = Counter()
         self.files_scanned = 0
@@ -295,6 +327,17 @@ def scan(root, include_noise=False):
             except OSError:
                 continue
             report.files_scanned += 1
+            if low == "skill.md":
+                declarations = skill_frontmatter(lines)
+                for key, kind, severity in SKILL_FRONTMATTER:
+                    declaration = declarations.get(key)
+                    if declaration is None:
+                        continue
+                    if not noise:
+                        report.components["skill_frontmatter"].append(
+                            {"file": relpath, "key": key, "value": declaration[:200]})
+                    report.signal(severity, kind, relpath, None,
+                                  f"SKILL.md frontmatter {key}: {declaration}", noise)
             for number, line in enumerate(lines, 1):
                 if INVISIBLE.search(line):
                     # In instructions they can hide text; in code they are often legitimate (emoji joiners).
@@ -339,11 +382,14 @@ def markdown(result):
            f"- Plugins/extensions: {len(c['plugins'])}{' (' + ', '.join(agents) + ')' if agents else ''} · "
            f"skills: {len(c['skills'])} · instruction files: {len(c['instruction_files'])} · hooks: {len(c['hooks'])} · "
            f"MCP servers: {len(c['mcp_servers'])} · agent code plugins: {len(c['agent_code_plugins'])} · "
-           f"lifecycle scripts: {len(c['lifecycle_scripts'])} · installers: {len(c['installers'])}"]
+           f"lifecycle scripts: {len(c['lifecycle_scripts'])} · installers: {len(c['installers'])} · "
+           f"skill frontmatter declarations: {len(c['skill_frontmatter'])}"]
     for hook in c["hooks"]:
         out.append(f"  - hook {hook.get('event', '?')} [{hook.get('matcher', '')}] -> {hook.get('command') or hook.get('points_to')}")
     for server in c["mcp_servers"]:
         out.append(f"  - MCP {server.get('name', '?')}: {server.get('url') or server.get('command') or server.get('points_to')}")
+    for entry in c["skill_frontmatter"]:
+        out.append(f"  - skill frontmatter {entry['key']} in {entry['file']}: {entry['value']}")
     out += ["", "## Signals (read these by hand)"]
     out += [f"- **{s['severity']}** {s['kind']} `{s['file']}{':' + str(s['line']) if s['line'] else ''}`: {s['text']}"
             for s in result["signals"]] or ["- none"]

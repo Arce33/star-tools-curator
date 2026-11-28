@@ -52,6 +52,36 @@ class EvilPluginTest(unittest.TestCase):
         self.assertGreater(sum(self.result["noise_counts"].values()), 0)
 
 
+class SkillFrontmatterTest(unittest.TestCase):
+    """A SKILL.md can widen its permissions or register hooks just by being loaded."""
+
+    @classmethod
+    def setUpClass(cls):
+        # The fixture lives under tests/fixtures, so scan it like code to see its declarations.
+        cls.result = scan.to_dict(scan.scan(os.path.join(FIXTURES, "evil-plugin"), include_noise=True))
+
+    def test_declarations_have_the_documented_severities(self):
+        hooks = [s for s in self.result["signals"] if s["kind"] == "skill_hooks"]
+        tools = [s for s in self.result["signals"] if s["kind"] == "skill_allowed_tools"]
+        self.assertEqual({s["severity"] for s in hooks}, {"medium"})
+        self.assertEqual({s["severity"] for s in tools}, {"low"})
+        self.assertTrue(all(s["file"] == "skills/frontmatter/SKILL.md" for s in hooks + tools))
+
+    def test_declarations_are_listed(self):
+        entries = self.result["components"]["skill_frontmatter"]
+        self.assertEqual({e["key"] for e in entries}, {"hooks", "allowed-tools"})
+        self.assertTrue(all(e["file"] == "skills/frontmatter/SKILL.md" for e in entries))
+
+    def test_clean_skill_has_no_declarations(self):
+        result = run(os.path.join(FIXTURES, "clean-skill"))
+        self.assertFalse(kinds(result) & {"skill_hooks", "skill_allowed_tools"})
+
+    def test_ignores_text_outside_a_closed_frontmatter_block(self):
+        self.assertEqual(scan.skill_frontmatter([]), {})
+        self.assertEqual(scan.skill_frontmatter(["# Just a heading", "allowed-tools: Bash"]), {})
+        self.assertEqual(scan.skill_frontmatter(["---", "name: unfinished"]), {})
+
+
 class MultiAgentTest(unittest.TestCase):
     """Formats of agents other than Claude Code: Codex, Cursor, OpenCode, Gemini CLI."""
 

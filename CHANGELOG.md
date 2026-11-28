@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `scan.py` reports `allowed-tools` (low) and `hooks` (medium) declared in a skill's `SKILL.md` YAML frontmatter.
+
 ## 0.2.0
 
 Works with any coding agent, not only Claude.
