@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [ { "type": "command", "command": "node ./.codex-plugin/hooks/start.js" } ]
+      }
+    ]
+  }
+}

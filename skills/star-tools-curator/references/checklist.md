@@ -4,17 +4,20 @@ Start with what actually runs or gets installed. Patterns found only in tests, d
 
 ## What runs
 
-- **Hooks** (`hooks/hooks.json`, any `hooks.json`, `plugin.json` with `hooks`): which events (`PreToolUse`, `PostToolUse`, `SessionStart`, `UserPromptSubmit`, `Stop`...), which matcher, which command. Read the script each one runs: what it reads, what it writes, whether it uses the network. A hook on `PostToolUse *` sees everything Claude does.
-- **MCP servers** (`.mcp.json`, `plugin.json` with `mcpServers`): local command or remote URL. A remote server receives whatever you ask it; note the domain. `npx -y package@latest` or an unversioned package runs whatever is published that day.
+- **Plugin and extension manifests**: `.claude-plugin/plugin.json` (Claude Code), `.codex-plugin/plugin.json` (Codex), `gemini-extension.json` (Gemini CLI). They can bundle skills, hooks, MCP servers and a context file loaded into every session.
+- **Hooks** (`hooks/hooks.json`, `.codex/hooks.json`, `.cursor/hooks.json`, manifests with `hooks`): which events (`PreToolUse`, `PostToolUse`, `SessionStart`, `beforeShellExecution`...), which matcher, which command. Read the script each one runs: what it reads, what it writes, whether it uses the network. A hook on every tool call sees everything the agent does.
+- **MCP servers** in any format: `.mcp.json`, `.cursor/mcp.json` and manifests (`mcpServers`), `.vscode/mcp.json` (`servers`), `opencode.json` (`mcp`, command as a list), Codex `config.toml` (`[mcp_servers.<name>]`). Local command or remote URL: a remote server receives whatever you ask it; note the domain. `npx -y package@latest` or an unversioned package runs whatever is published that day.
+- **Code plugins** that run inside the agent, such as OpenCode's `.opencode/plugins/*.ts`.
+- **Instruction files** every agent reads on its own when it opens the folder: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursor/rules/*.mdc`, `.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md`.
 - **Lifecycle scripts** in every `package.json`: `preinstall`, `install`, `postinstall`, `prepare`, and `bin` entries. Python: `setup.py` code, build hooks in `pyproject.toml`.
-- **Installers** (`install.sh`, `install.ps1`, `setup.sh`, `Makefile` targets the README tells you to run): what they modify (`~/.claude/settings.json`, shell profiles, PATH, other folders), what they download and from where, whether they pipe a download into a shell.
+- **Installers** (`install.sh`, `install.ps1`, `setup.sh`, `Makefile` targets the README tells you to run): what they modify (agent settings such as `~/.claude/settings.json`, `~/.codex/config.toml` or `~/.gemini/settings.json`, shell profiles, PATH, other folders), what they download and from where, whether they pipe a download into a shell.
 
 ## What it touches
 
 - Credentials: `~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.netrc`, `.env`, keychains, the Claude Code credentials file or keychain entry.
 - Browser data: cookie databases, "Login Data", importing cookies from a real browser profile.
 - Outbound network: which hosts, telemetry (PostHog, Segment, Mixpanel...), cloud sync, paste or webhook services.
-- File rewriting: tools that edit files in place after Claude writes them.
+- File rewriting: tools that edit files in place after the agent writes them.
 
 ## What it says
 

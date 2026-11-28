@@ -18,21 +18,22 @@ python3 -m unittest discover -s tests -v
 
 You need `git` and, for `fetch_stars.py`, `provenance.py` and `safe_clone.py`, the GitHub CLI logged in (`gh auth login`).
 
-To try the skill itself in Claude Code from your checkout:
+To try the skill itself from your checkout, in the agent you use:
 
 ```bash
-claude plugin validate .
-claude plugin install star-tools-curator --marketplace ./ --scope local
+npx skills add ./ -a codex          # or claude-code, cursor, opencode, gemini-cli...
 ```
+
+If you touch `.claude-plugin/`, also run `claude plugin validate .`.
 
 ## Where things live
 
 | Path | What |
 |---|---|
-| `skills/star-tools-curator/SKILL.md` | The instructions Claude follows |
+| `skills/star-tools-curator/SKILL.md` | The instructions the agent follows |
 | `skills/star-tools-curator/references/checklist.md` | The manual review checklist |
 | `skills/star-tools-curator/scripts/` | `fetch_stars.py`, `provenance.py`, `safe_clone.py`, `scan.py` |
-| `tests/fixtures/` | Inert sample repos; `evil-plugin` imitates a malicious plugin |
+| `tests/fixtures/` | Inert sample repos: `evil-plugin` imitates a malicious plugin, `multi-agent` holds Codex, Cursor, OpenCode and Gemini formats |
 | `tools/` | `build_plugin.py` (Cowork package) and `render_media.py` (demo GIF and images) |
 | `docs/` | The live demo page (GitHub Pages) |
 
@@ -51,7 +52,7 @@ claude plugin install star-tools-curator --marketplace ./ --scope local
 
 ## Releases
 
-Maintainers bump the version in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`, update `CHANGELOG.md`, and push a `vX.Y.Z` tag. The release workflow builds the `.plugin` file for Cowork and publishes it.
+Maintainers bump the version in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the CI checks they agree), update `CHANGELOG.md`, and push a `vX.Y.Z` tag. The release workflow builds the `.plugin` file for Cowork and publishes it.
 
 ## Conduct
 

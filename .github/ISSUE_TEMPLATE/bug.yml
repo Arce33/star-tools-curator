@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened
-      description: What you asked Claude or which script you ran, and what you got.
+      description: What you asked your agent or which script you ran, and what you got.
     validations:
       required: true
   - type: textarea
@@ -19,13 +19,13 @@ body:
     id: version
     attributes:
       label: Version
-      description: From .claude-plugin/plugin.json or `claude plugin list`.
-      placeholder: 0.1.0
+      description: From `npx skills list` or the version in .claude-plugin/plugin.json.
+      placeholder: 0.2.0
   - type: dropdown
     id: where
     attributes:
       label: Where
-      options: [Claude Code, Cowork, Another agent via npx skills, The scripts on their own]
+      options: [Codex, Claude Code, Cursor, OpenCode, Gemini CLI, Antigravity, GitHub Copilot, Another agent, The scripts on their own]
     validations:
       required: true
   - type: input

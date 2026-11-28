@@ -19,7 +19,12 @@ jobs:
         run: python -I -m unittest discover -s tests
       - name: Build the Cowork package
         run: python -I tools/build_plugin.py --out dist
+      - name: Release notes from this version's CHANGELOG section
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## $version" '$0 == v {found=1; next} /^## / {found=0} found' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
       - name: Publish the release with the .plugin file
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.plugin --title "$GITHUB_REF_NAME" --notes-file CHANGELOG.md
+        run: gh release create "$GITHUB_REF_NAME" dist/*.plugin --title "$GITHUB_REF_NAME" --notes-file notes.md

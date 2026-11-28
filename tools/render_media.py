@@ -90,7 +90,7 @@ def demo_gif(path):
         draw.rounded_rectangle((12, 12, width - 12, height - 12), 12, fill=PANEL)
         for i, c in enumerate((RED, YELLOW, GREEN)):
             draw.ellipse((30 + i * 22, 28, 44 + i * 22, 42), fill=c)
-        draw.text((110, 26), "star-tools-curator · audit your GitHub stars before Claude installs them",
+        draw.text((110, 26), "star-tools-curator · audit your GitHub stars before your agent installs them",
                   font=title_f, fill=DIM)
         y = 62
         rows = history + ([("$ " + typing, GREEN)] if typing is not None else [])
@@ -144,7 +144,7 @@ def social(path):
     logo = Image.open(icon_path).resize((200, 200))
     image.paste(logo, (90, 90))
     draw.text((330, 105), "star-tools-curator", font=font(64, True), fill=FG)
-    draw.text((330, 190), "Audit your GitHub stars before Claude installs them.", font=font(30), fill=DIM)
+    draw.text((330, 190), "Audit your GitHub stars before your agent installs them.", font=font(30), fill=DIM)
     rows = [
         ("clean", GREEN, "design skill · no hooks", "install in one project"),
         ("review", YELLOW, "plugin hooks every tool call", "do not install"),
@@ -164,6 +164,7 @@ def social(path):
 def main():
     os.makedirs(os.path.join(ROOT, "assets"), exist_ok=True)
     icon(os.path.join(ROOT, ".claude-plugin", "icon.png"))
+    icon(os.path.join(ROOT, "assets", "icon.png"))
     social(os.path.join(ROOT, "assets", "social-preview.png"))
     demo_gif(os.path.join(ROOT, "assets", "demo.gif"))
     for name in ("assets/demo.gif", "assets/social-preview.png", ".claude-plugin/icon.png"):

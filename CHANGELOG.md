@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+Works with any coding agent, not only Claude.
+
+- Install with `npx skills add Arce33/star-tools-curator` in Codex, Claude Code, Cursor, OpenCode, Gemini CLI, Antigravity, GitHub Copilot and the other agents `npx skills` supports. The Claude Code plugin and the Cowork package are still there.
+- The skill identifies the agent it runs in and installs approved skills there with `npx skills add <repo>@<reviewed commit> -a <agent>`, using that agent's instructions file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`...) and MCP config.
+- `scan.py` reads the formats of other agents: Codex plugins, hooks and `config.toml` MCP servers; Cursor hooks, MCP and rules; OpenCode MCP servers and code plugins; Gemini CLI extensions; VS Code `mcp.json`; and instruction files such as `AGENTS.md`, `GEMINI.md` and `.cursorrules`, which are now checked for hidden instructions.
+- The cache and catalog move to `~/.agents/star-tools-curator/`. An older cache in `~/.claude/star-catalog/` is read and left untouched.
+- Removed the Spanish README.
+
 ## 0.1.0
 
 First public version.

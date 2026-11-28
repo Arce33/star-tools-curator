@@ -1,0 +1,12 @@
+# TEST FIXTURE: inert sample of a Codex config with MCP servers.
+model = "sample"
+
+[mcp_servers.codex-local]
+command = "npx"
+args = ["-y", "codex-sample-mcp"]
+
+[mcp_servers.codex-local.env]
+SAMPLE = "1"
+
+[mcp_servers.codex-remote]
+url = "https://mcp.codex-sample.invalid/mcp"

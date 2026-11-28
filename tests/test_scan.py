@@ -52,6 +52,41 @@ class EvilPluginTest(unittest.TestCase):
         self.assertGreater(sum(self.result["noise_counts"].values()), 0)
 
 
+class MultiAgentTest(unittest.TestCase):
+    """Formats of agents other than Claude Code: Codex, Cursor, OpenCode, Gemini CLI."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result = run(os.path.join(FIXTURES, "multi-agent"))
+        cls.components = cls.result["components"]
+
+    def test_plugin_manifests_by_agent(self):
+        agents = {p["agent"] for p in self.components["plugins"]}
+        self.assertEqual(agents, {"Codex", "Gemini CLI"})
+
+    def test_hooks_from_cursor_and_codex(self):
+        events = {h.get("event") for h in self.components["hooks"] if h.get("event")}
+        self.assertIn("beforeShellExecution", events)  # Cursor format
+        self.assertIn("SessionStart", events)          # Codex plugin hooks file
+        self.assertTrue(any(h.get("points_to") for h in self.components["hooks"]))  # Codex manifest points to it
+
+    def test_mcp_servers_from_every_format(self):
+        names = {m["name"] for m in self.components["mcp_servers"] if m.get("name")}
+        self.assertEqual(names, {"cursor-remote", "codex-local", "codex-remote", "gemini-local",
+                                 "opencode-local", "opencode-remote"})
+        unpinned = {s["text"].split(":")[0] for s in self.result["signals"] if s["kind"] == "unpinned_mcp_package"}
+        self.assertEqual(unpinned, {"codex-local", "opencode-local"})
+
+    def test_opencode_code_plugins_and_instruction_files(self):
+        self.assertEqual(self.components["agent_code_plugins"], [".opencode/plugins/notify.ts"])
+        self.assertIn("AGENTS.md", self.components["instruction_files"])
+        self.assertIn(".cursor/rules/style.mdc", self.components["instruction_files"])
+
+    def test_injection_in_agents_md(self):
+        files = {s["file"] for s in self.result["signals"] if s["kind"] == "prompt_injection"}
+        self.assertEqual(files, {"AGENTS.md"})
+
+
 class CleanSkillTest(unittest.TestCase):
     def test_no_high_or_medium_signals(self):
         result = run(os.path.join(FIXTURES, "clean-skill"))

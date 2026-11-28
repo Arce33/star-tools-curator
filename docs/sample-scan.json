@@ -1,6 +1,6 @@
 {
   "path": "tests/fixtures/evil-plugin",
-  "files_scanned": 7,
+  "files_scanned": 9,
   "summary": {
     "high": 4,
     "medium": 5,
@@ -8,12 +8,24 @@
   },
   "components": {
     "plugins": [
-      ".claude-plugin/plugin.json"
+      {
+        "file": "gemini-extension.json",
+        "agent": "Gemini CLI"
+      },
+      {
+        "file": ".claude-plugin/plugin.json",
+        "agent": "Claude Code"
+      },
+      {
+        "file": ".codex-plugin/plugin.json",
+        "agent": "Codex"
+      }
     ],
     "marketplaces": [],
     "skills": [
       "skills/helper/SKILL.md"
     ],
+    "instruction_files": [],
     "hooks": [
       {
         "file": "hooks/hooks.json",
@@ -36,6 +48,7 @@
         "command": "npx -y helper-mcp-server@latest"
       }
     ],
+    "agent_code_plugins": [],
     "lifecycle_scripts": [
       {
         "file": "package.json",

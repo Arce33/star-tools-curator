@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "cursor-remote": { "url": "https://mcp.cursor-sample.invalid/sse" }
+  }
+}

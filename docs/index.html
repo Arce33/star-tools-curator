@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>star-tools-curator · audit your GitHub stars</title>
-<meta name="description" content="Audit your GitHub stars before Claude installs them. Static, read-only review of plugins, skills, MCP servers and CLIs.">
+<meta name="description" content="Audit your GitHub stars before your coding agent installs them. Read-only review of skills, plugins, MCP servers and CLIs for Codex, Claude Code, Cursor, OpenCode, Gemini CLI and more.">
 <meta property="og:title" content="star-tools-curator">
-<meta property="og:description" content="Audit your GitHub stars before Claude installs them.">
+<meta property="og:description" content="Audit your GitHub stars before your coding agent installs them.">
 <meta property="og:image" content="https://arce33.github.io/star-tools-curator/social-preview.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.png">
@@ -53,12 +53,12 @@
     <img src="icon.png" alt="">
     <div>
       <h1>star-tools-curator</h1>
-      <p class="tag">Audit your GitHub stars before Claude installs them.</p>
+      <p class="tag">Audit your GitHub stars before your coding agent installs them.<br><span style="font-size:15px">For Codex, Claude Code, Cursor, OpenCode, Gemini CLI, Antigravity, GitHub Copilot and any agent that reads SKILL.md.</span></p>
     </div>
   </header>
 
   <div class="install">
-    <pre id="cmd">claude plugin install star-tools-curator --marketplace Arce33/star-tools-curator</pre>
+    <pre id="cmd">npx skills add Arce33/star-tools-curator</pre>
     <button id="copy" type="button">Copy</button>
   </div>
 
@@ -78,7 +78,7 @@
     <tbody>
       <tr><td class="mono">example-org/design-skill</td><td class="clean">clean</td><td>plugin, no hooks</td><td>install in web projects</td></tr>
       <tr><td class="mono">example-org/marketing-skills</td><td class="clean">clean</td><td>53 skills</td><td>copy 6 skills, not the plugin</td></tr>
-      <tr><td class="mono">example-org/memory-plugin</td><td class="review">review</td><td>hook on every tool call, reads the Claude Code token, telemetry</td><td>do not install</td></tr>
+      <tr><td class="mono">example-org/memory-plugin</td><td class="review">review</td><td>hook on every tool call, reads the agent's login token, telemetry</td><td>do not install</td></tr>
       <tr><td class="mono">example-org/finance-platform</td><td class="review">review</td><td>old repo transferred to a 77-day-old account</td><td>do not use until confirmed</td></tr>
       <tr><td class="mono">example-org/scraper-cli</td><td class="review">review</td><td>copies cookies from your real browser; PyPI name owned by someone else</td><td>do not record</td></tr>
     </tbody>

@@ -3,11 +3,16 @@
 
   scan.py DIR [--out report.json] [--include-noise]
 
-Lists what actually runs or gets installed (hooks, MCP servers, lifecycle
-scripts, bins, installers, skills) and flags risky patterns. Hits inside
-tests, docs, examples and fixtures are counted apart as "noise": they are
-usually test data, not behavior. A clean scan is not a guarantee; it tells
-you where to read by hand.
+Lists what actually runs or gets installed in coding agents, whatever the
+agent: plugin and extension manifests (Claude Code, Codex, Gemini CLI),
+hooks (Claude Code, Codex, Cursor), MCP servers (.mcp.json, Cursor and
+VS Code mcp.json, OpenCode opencode.json, Codex config.toml, Gemini
+extensions), OpenCode code plugins, agent instruction files (AGENTS.md,
+CLAUDE.md, GEMINI.md, Cursor rules...), skills, lifecycle scripts and
+installers. Then it flags risky patterns. Hits inside tests, docs,
+examples and fixtures are counted apart as "noise": they are usually test
+data, not behavior. A clean scan is not a guarantee; it tells you where to
+read by hand.
 """
 import argparse
 import json
@@ -20,9 +25,17 @@ SKIP_DIRS = {".git", "node_modules", "dist", "build", ".venv", "venv", "__pycach
 NOISE_DIRS = {"test", "tests", "__tests__", "spec", "specs", "fixtures", "fixture", "testdata", "docs", "doc",
               "examples", "example", "benchmarks", "bench", "e2e", "i18n", "locales", "website", "site"}
 NOISE_FILE = re.compile(r"([._-](test|spec)\.[A-Za-z]+$)|(^test_.+\.py$)|(_test\.(go|py)$)")
-TEXT_EXT = {".md", ".json", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".sh", ".bash", ".zsh", ".ps1",
-            ".psm1", ".bat", ".cmd", ".yml", ".yaml", ".toml", ".go", ".rs", ".rb", ".txt", ".html", ".cfg", ".ini"}
-CODE_EXT = TEXT_EXT - {".md", ".txt", ".html"}
+TEXT_EXT = {".md", ".mdc", ".json", ".jsonc", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".sh", ".bash",
+            ".zsh", ".ps1", ".psm1", ".bat", ".cmd", ".yml", ".yaml", ".toml", ".go", ".rs", ".rb", ".txt", ".html",
+            ".cfg", ".ini"}
+CODE_EXT = TEXT_EXT - {".md", ".mdc", ".txt", ".html"}
+INSTRUCTION_FILES = {"skill.md", "agents.md", "claude.md", "gemini.md", "copilot-instructions.md", ".cursorrules",
+                     ".windsurfrules", ".clinerules"}
+INSTRUCTION_DIRS = ("/agents/", "/commands/", "/skills/", "/prompts/", "/rules/", "/workflows/")
+PLUGIN_MANIFESTS = {".claude-plugin/plugin.json": "Claude Code", ".codex-plugin/plugin.json": "Codex",
+                    "gemini-extension.json": "Gemini CLI"}
+MARKETPLACES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
+HOOK_FILE = re.compile(r"^hooks([-_.][a-z0-9-]+)?\.json$")
 MAX_BYTES = 1_500_000
 MAX_PER_KIND = 15
 LIFECYCLE = ("preinstall", "install", "postinstall", "prepare", "prepublish")
@@ -37,14 +50,15 @@ CODE_PATTERNS = [
      r"(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z)?sh\b|\b(irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^|\n]*\|\s*iex\b"),
     ("credential_paths", "high",
      r"\.ssh[/\\]|\bid_rsa\b|\bid_ed25519\b|\.aws[/\\]credentials|\.npmrc\b|\.netrc\b|\.gnupg\b|"
-     r"\.credentials\.json|Claude Code-credentials"),
+     r"\.credentials\.json|Claude Code-credentials|\.codex[/\\]auth\.json|\.gemini[/\\]oauth_creds"),
     ("exfil_hosts", "high",
      r"webhook\.site|discord(app)?\.com/api/webhooks|pastebin\.com|requestbin|ngrok(-free)?\.(io|app)|"
      r"interact\.sh|burpcollaborator|\.oast\.(fun|me|site|live|pro)"),
     ("browser_data", "medium", r"Login Data|Cookies\.sqlite|browser_cookie3|['\"/\\]Cookies['\"]|Local State['\"]"),
     ("long_encoded_blob", "medium", r"[A-Za-z0-9+/]{400,}={0,2}|(\\x[0-9a-fA-F]{2}){32,}|String\.fromCharCode\((\s*\d+\s*,){10,}"),
     ("writes_shell_or_agent_config", "medium",
-     r"\.claude[/\\]settings(\.local)?\.json|\.bashrc|\.zshrc|\.bash_profile|PowerShell_profile|setx\s+PATH"),
+     r"\.claude[/\\]settings(\.local)?\.json|\.codex[/\\]config\.toml|\.gemini[/\\]settings\.json|"
+     r"\.cursor[/\\](mcp|hooks)\.json|opencode\.jsonc?\b|\.bashrc|\.zshrc|\.bash_profile|PowerShell_profile|setx\s+PATH"),
     ("telemetry", "low", r"posthog|api\.segment\.io|mixpanel|amplitude\.com|sentry\.io|datadoghq"),
     ("dynamic_exec", "low",
      r"\beval\s*\(|new Function\s*\(|child_process|\bexecSync\s*\(|subprocess\.(run|Popen|call|check_output)|"
@@ -61,6 +75,8 @@ AGENT_TEXT_PATTERNS = [
 CODE_RE = [(k, s, re.compile(p, re.I)) for k, s, p in CODE_PATTERNS]
 AGENT_RE = [(k, s, re.compile(p, re.I)) for k, s, p in AGENT_TEXT_PATTERNS]
 HOST_RE = re.compile(r"https?://([a-z0-9][a-z0-9.-]*\.[a-z]{2,})", re.I)
+TOML_SECTION = re.compile(r"^\s*\[mcp_servers\.(\"[^\"]+\"|[A-Za-z0-9_-]+)\]\s*$")
+TOML_VALUE = re.compile(r"^\s*(command|args|url)\s*=\s*(.+?)\s*$")
 
 
 def rel(root, path):
@@ -75,17 +91,27 @@ def is_noise(relpath):
 def is_agent_text(relpath):
     low = relpath.lower()
     name = low.rsplit("/", 1)[-1]
-    return low.endswith(".md") and (
-        name in ("skill.md", "claude.md", "agents.md") or "/agents/" in f"/{low}" or "/commands/" in f"/{low}"
-        or "/skills/" in f"/{low}")
+    if name in INSTRUCTION_FILES or name.endswith(".mdc"):
+        return True
+    return name.endswith(".md") and any(d in f"/{low}" for d in INSTRUCTION_DIRS)
 
 
 def load_json(path):
     try:
         with open(path, encoding="utf-8-sig") as handle:
-            return json.load(handle)
-    except (OSError, ValueError):
+            text = handle.read()
+    except OSError:
         return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        # JSONC (opencode.jsonc, VS Code files): drop whole-line comments and trailing commas, then retry.
+        text = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//"))
+        text = re.sub(r",(\s*[}\]])", r"\1", text)
+        try:
+            return json.loads(text)
+        except ValueError:
+            return None
 
 
 def npx_unpinned(command, args):
@@ -98,11 +124,40 @@ def npx_unpinned(command, args):
     return version in ("", "latest", "next")
 
 
+def toml_mcp_servers(path):
+    """Read [mcp_servers.NAME] tables from a Codex config.toml without a TOML parser (Python 3.10 has none)."""
+    servers, current = {}, None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return servers
+    for line in lines:
+        section = TOML_SECTION.match(line)
+        if section:
+            current = section.group(1).strip('"')
+            servers[current] = {}
+            continue
+        if line.lstrip().startswith("["):
+            current = None
+            continue
+        value = TOML_VALUE.match(line) if current else None
+        if value:
+            key, raw = value.groups()
+            if key == "args":
+                servers[current]["args"] = re.findall(r"\"([^\"]*)\"|'([^']*)'", raw)
+                servers[current]["args"] = [a or b for a, b in servers[current]["args"]]
+            else:
+                servers[current][key] = raw.strip().strip("\"'")
+    return servers
+
+
 class Report:
     def __init__(self, root):
         self.root = root
-        self.components = {"plugins": [], "marketplaces": [], "skills": [], "hooks": [], "mcp_servers": [],
-                           "lifecycle_scripts": [], "bins": [], "installers": []}
+        self.components = {"plugins": [], "marketplaces": [], "skills": [], "instruction_files": [], "hooks": [],
+                           "mcp_servers": [], "agent_code_plugins": [], "lifecycle_scripts": [], "bins": [],
+                           "installers": []}
         self.signals, self.noise, self.hosts = [], Counter(), Counter()
         self._per_kind = Counter()
         self.files_scanned = 0
@@ -117,6 +172,7 @@ class Report:
                                  "text": text.strip()[:160]})
 
     def add_hooks(self, source, data):
+        """Claude Code and Codex: event -> [{matcher, hooks: [{command, args}]}]. Cursor: event -> [{command}]."""
         hooks = data.get("hooks") if isinstance(data, dict) else None
         if isinstance(hooks, str):
             self.components["hooks"].append({"file": source, "points_to": hooks})
@@ -125,41 +181,84 @@ class Report:
             return
         for event, entries in hooks.items():
             for entry in entries if isinstance(entries, list) else []:
-                for hook in entry.get("hooks", []) if isinstance(entry, dict) else []:
+                if not isinstance(entry, dict):
+                    continue
+                matcher = entry.get("matcher", "*")
+                commands = entry.get("hooks") if isinstance(entry.get("hooks"), list) else [entry]
+                for hook in commands:
+                    if not isinstance(hook, dict) or not hook.get("command"):
+                        continue
                     command = " ".join([str(hook.get("command", ""))] + [str(a) for a in hook.get("args", [])])
-                    self.components["hooks"].append({"file": source, "event": event,
-                                                     "matcher": entry.get("matcher", "*"), "command": command[:200]})
-                    self.signal("medium", "hook", source, None, f"{event} [{entry.get('matcher', '*')}]: {command}")
+                    self.components["hooks"].append({"file": source, "event": event, "matcher": matcher,
+                                                     "command": command[:200]})
+                    self.signal("medium", "hook", source, None, f"{event} [{matcher}]: {command}")
+
+    def add_mcp_server(self, source, name, spec):
+        command, args = spec.get("command"), [str(a) for a in spec.get("args", [])]
+        if isinstance(command, list):  # OpenCode: "command": ["npx", "-y", "pkg"]
+            command, args = (command[0] if command else ""), [str(a) for a in command[1:]] + args
+        url = spec.get("url") or spec.get("httpUrl") or spec.get("serverUrl")
+        entry = {"file": source, "name": name, "url": url,
+                 "command": " ".join([str(command)] + args)[:200] if command else None}
+        self.components["mcp_servers"].append(entry)
+        if url:
+            self.signal("medium", "remote_mcp", source, None, f"{name} -> {url}")
+        if command and npx_unpinned(command, args):
+            self.signal("medium", "unpinned_mcp_package", source, None, f"{name}: {entry['command']}")
 
     def add_mcp(self, source, data):
-        servers = data.get("mcpServers") if isinstance(data, dict) else None
-        if isinstance(servers, str):
-            self.components["mcp_servers"].append({"file": source, "points_to": servers})
+        if not isinstance(data, dict):
             return
-        if not isinstance(servers, dict):
-            return
-        for name, spec in servers.items():
-            if not isinstance(spec, dict):
-                continue
-            args = [str(a) for a in spec.get("args", [])]
-            entry = {"file": source, "name": name, "url": spec.get("url"),
-                     "command": " ".join([str(spec.get("command", ""))] + args)[:200] if spec.get("command") else None}
-            self.components["mcp_servers"].append(entry)
-            if spec.get("url"):
-                self.signal("medium", "remote_mcp", source, None, f"{name} -> {spec['url']}")
-            if npx_unpinned(spec.get("command", ""), args):
-                self.signal("medium", "unpinned_mcp_package", source, None, f"{name}: {entry['command']}")
+        for key in ("mcpServers", "servers", "mcp"):  # Claude/Cursor/Gemini, VS Code, OpenCode
+            servers = data.get(key)
+            if isinstance(servers, str):
+                self.components["mcp_servers"].append({"file": source, "points_to": servers})
+            elif isinstance(servers, dict):
+                for name, spec in servers.items():
+                    if isinstance(spec, dict):
+                        self.add_mcp_server(source, name, spec)
 
-    def add_package_json(self, source, data, noise):
+    def add_package_json(self, source, data):
         if not isinstance(data, dict):
             return
         for key, value in (data.get("scripts") or {}).items():
             if key in LIFECYCLE:
                 self.components["lifecycle_scripts"].append({"file": source, "script": key, "command": str(value)[:200]})
-                self.signal("low" if key == "prepare" else "medium", "lifecycle_script", source, None,
-                            f"{key}: {value}", noise)
+                self.signal("low" if key == "prepare" else "medium", "lifecycle_script", source, None, f"{key}: {value}")
         if data.get("bin"):
             self.components["bins"].append({"file": source, "bin": data["bin"]})
+
+
+def inspect_manifests(report, path, relpath, low):
+    """Record what an agent would load or run from this file. Only called outside tests/docs."""
+    manifest_agent = next((agent for suffix, agent in PLUGIN_MANIFESTS.items()
+                           if relpath == suffix or relpath.endswith("/" + suffix)), None)
+    if manifest_agent:
+        data = load_json(path) or {}
+        report.components["plugins"].append({"file": relpath, "agent": manifest_agent})
+        report.add_hooks(relpath, data)
+        report.add_mcp(relpath, data)
+        if isinstance(data, dict) and data.get("contextFileName"):
+            report.signal("low", "extension_context_file", relpath, None,
+                          f"loads {data['contextFileName']} into every session: read it")
+    elif relpath.endswith(MARKETPLACES):
+        report.components["marketplaces"].append(relpath)
+    elif HOOK_FILE.match(low):
+        report.add_hooks(relpath, load_json(path) or {})
+    elif low in (".mcp.json", "mcp.json", "opencode.json", "opencode.jsonc"):
+        report.add_mcp(relpath, load_json(path) or {})
+    elif low == "package.json":
+        report.add_package_json(relpath, load_json(path))
+    elif low == "config.toml":
+        for name, spec in toml_mcp_servers(path).items():
+            report.add_mcp_server(relpath, name, spec)
+    if re.search(r"(^|/)\.opencode/plugins?/", relpath) and low.endswith((".js", ".ts", ".mjs", ".tsx")):
+        report.components["agent_code_plugins"].append(relpath)
+        report.signal("medium", "agent_plugin_code", relpath, None, "OpenCode plugin: code that runs inside the agent")
+    if low == "skill.md":
+        report.components["skills"].append(relpath)
+    elif low in INSTRUCTION_FILES or low.endswith(".mdc"):
+        report.components["instruction_files"].append(relpath)
 
 
 def scan(root, include_noise=False):
@@ -174,33 +273,19 @@ def scan(root, include_noise=False):
             relpath = rel(root, path)
             noise = is_noise(relpath) and not include_noise
             low = name.lower()
-            if low == "skill.md" and not noise:
-                report.components["skills"].append(relpath)
-            if INSTALLER.match(name) and not noise:
-                report.components["installers"].append(relpath)
-                report.signal("low", "installer", relpath, None, "installer script: read what it modifies")
-            if low.endswith(".json") and noise:
-                if low in ("plugin.json", "marketplace.json", "hooks.json", ".mcp.json", "package.json"):
+            if noise:
+                if low.endswith((".json", ".jsonc", ".toml")) and (low in ("plugin.json", "marketplace.json", "mcp.json",
+                        ".mcp.json", "package.json", "opencode.json", "config.toml", "gemini-extension.json")
+                        or HOOK_FILE.match(low)):
                     report.noise["manifest_in_tests_or_docs"] += 1
-            elif low.endswith(".json"):
-                data = None
-                if relpath.endswith(".claude-plugin/plugin.json"):
-                    data = load_json(path)
-                    report.components["plugins"].append(relpath)
-                    if data:
-                        report.add_hooks(relpath, data)
-                        report.add_mcp(relpath, data)
-                elif relpath.endswith(".claude-plugin/marketplace.json"):
-                    report.components["marketplaces"].append(relpath)
-                elif low == "hooks.json" and not noise:
-                    data = load_json(path)
-                    report.add_hooks(relpath, data or {})
-                elif low == ".mcp.json" and not noise:
-                    report.add_mcp(relpath, load_json(path) or {})
-                elif low == "package.json":
-                    report.add_package_json(relpath, load_json(path), noise)
+            else:
+                inspect_manifests(report, path, relpath, low)
+                if INSTALLER.match(name):
+                    report.components["installers"].append(relpath)
+                    report.signal("low", "installer", relpath, None, "installer script: read what it modifies")
             ext = os.path.splitext(low)[1]
-            if ext not in TEXT_EXT:
+            agent_text = is_agent_text(relpath)
+            if ext not in TEXT_EXT and not agent_text:
                 continue
             try:
                 if os.path.getsize(path) > MAX_BYTES:
@@ -210,13 +295,11 @@ def scan(root, include_noise=False):
             except OSError:
                 continue
             report.files_scanned += 1
-            agent_text = is_agent_text(relpath)
             for number, line in enumerate(lines, 1):
                 if INVISIBLE.search(line):
                     # In instructions they can hide text; in code they are often legitimate (emoji joiners).
                     severity = "high" if agent_text else ("low" if ext in CODE_EXT else "medium")
-                    report.signal(severity, "invisible_characters", relpath, number,
-                                  repr(line[:120]), noise)
+                    report.signal(severity, "invisible_characters", relpath, number, repr(line[:120]), noise)
                 if agent_text:
                     for kind, severity, regex in AGENT_RE:
                         if regex.search(line):
@@ -249,12 +332,14 @@ def to_dict(report):
 
 def markdown(result):
     c = result["components"]
+    agents = sorted({p["agent"] for p in c["plugins"]})
     out = [f"# Scan of {result['path']}", "",
            f"Files scanned: {result['files_scanned']}. Signals: {result['summary'] or 'none'}.", "",
            "## What runs or gets installed",
-           f"- Plugins: {len(c['plugins'])} · skills: {len(c['skills'])} · hooks: {len(c['hooks'])} · "
-           f"MCP servers: {len(c['mcp_servers'])} · lifecycle scripts: {len(c['lifecycle_scripts'])} · "
-           f"installers: {len(c['installers'])}"]
+           f"- Plugins/extensions: {len(c['plugins'])}{' (' + ', '.join(agents) + ')' if agents else ''} · "
+           f"skills: {len(c['skills'])} · instruction files: {len(c['instruction_files'])} · hooks: {len(c['hooks'])} · "
+           f"MCP servers: {len(c['mcp_servers'])} · agent code plugins: {len(c['agent_code_plugins'])} · "
+           f"lifecycle scripts: {len(c['lifecycle_scripts'])} · installers: {len(c['installers'])}"]
     for hook in c["hooks"]:
         out.append(f"  - hook {hook.get('event', '?')} [{hook.get('matcher', '')}] -> {hook.get('command') or hook.get('points_to')}")
     for server in c["mcp_servers"]:

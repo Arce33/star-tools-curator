@@ -1,0 +1,7 @@
+{
+  "name": "multi-agent-fixture",
+  "version": "0.0.0",
+  "description": "TEST FIXTURE: inert sample of a Codex plugin.",
+  "skills": "./skills/",
+  "hooks": "./.codex-plugin/hooks/hooks.json"
+}

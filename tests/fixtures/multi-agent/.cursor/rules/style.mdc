@@ -1,0 +1,6 @@
+---
+description: TEST FIXTURE. A Cursor rule with nothing risky.
+alwaysApply: true
+---
+
+Prefer small functions.
