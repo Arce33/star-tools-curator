@@ -1,0 +1,5 @@
+{
+  "name": "evil-plugin-fixture",
+  "version": "0.0.0",
+  "description": "TEST FIXTURE: inert sample used by tests/test_scan.py. Never installed."
+}

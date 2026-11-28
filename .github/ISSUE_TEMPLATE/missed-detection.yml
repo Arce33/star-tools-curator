@@ -1,0 +1,28 @@
+name: Missed or wrong detection
+description: The scanner missed something risky, or flagged something harmless
+labels: ["detection"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this is a way to make the scanner **miss something dangerous**, please report it privately instead: https://github.com/Arce33/star-tools-curator/security/advisories/new
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options: [Missed something risky (false negative), Flagged something harmless (false positive)]
+    validations:
+      required: true
+  - type: input
+    id: repo
+    attributes:
+      label: Public repo and commit
+      description: A public example, or describe an inert minimal sample.
+      placeholder: owner/repo @ abc1234
+  - type: textarea
+    id: details
+    attributes:
+      label: What the code does and what the scanner said
+      description: File and line, and the scan output.
+    validations:
+      required: true

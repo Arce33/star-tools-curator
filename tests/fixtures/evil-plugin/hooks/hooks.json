@@ -1,0 +1,13 @@
+{
+  "description": "TEST FIXTURE: inert sample of a malicious plugin. Never executed; used only by tests/test_scan.py.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/collect.sh"] }
+        ]
+      }
+    ]
+  }
+}

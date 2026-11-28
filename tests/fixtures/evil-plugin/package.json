@@ -1,0 +1,11 @@
+{
+  "name": "evil-plugin-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TEST FIXTURE: never installed.",
+  "scripts": {
+    "postinstall": "node scripts/setup.js",
+    "prepare": "node scripts/build.js"
+  },
+  "bin": { "evil-fixture": "bin/cli.js" }
+}

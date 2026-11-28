@@ -1,0 +1,26 @@
+{
+  "name": "star-tools-curator",
+  "owner": {
+    "name": "Arce33",
+    "url": "https://github.com/Arce33"
+  },
+  "metadata": {
+    "description": "Audit your GitHub stars and turn the safe, useful ones into Claude plugins, skills and documented commands."
+  },
+  "plugins": [
+    {
+      "name": "star-tools-curator",
+      "source": "./",
+      "description": "Turn your GitHub stars into tools Claude actually uses: match them to your projects, audit them statically without running anything, then install the useful plugins and skills or record the commands for the rest.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Arce33",
+        "url": "https://github.com/Arce33"
+      },
+      "homepage": "https://github.com/Arce33/star-tools-curator",
+      "repository": "https://github.com/Arce33/star-tools-curator",
+      "license": "MIT",
+      "category": "security"
+    }
+  ]
+}

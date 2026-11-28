@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>star-tools-curator · audit your GitHub stars</title>
+<meta name="description" content="Audit your GitHub stars before Claude installs them. Static, read-only review of plugins, skills, MCP servers and CLIs.">
+<meta property="og:title" content="star-tools-curator">
+<meta property="og:description" content="Audit your GitHub stars before Claude installs them.">
+<meta property="og:image" content="https://arce33.github.io/star-tools-curator/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --high:#f85149; --medium:#d29922; --low:#58a6ff; --ok:#3fb950; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#ffffff; --panel:#f6f8fa; --line:#d0d7de; --fg:#1f2328; --dim:#59636e; --high:#cf222e; --medium:#9a6700; --low:#0969da; --ok:#1a7f37; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 16px 64px; }
+  header { display:flex; gap:20px; align-items:center; flex-wrap:wrap; }
+  header img { width:72px; height:72px; border-radius:14px; }
+  h1 { margin:0; font-size: clamp(28px, 5vw, 42px); }
+  .tag { color:var(--dim); margin:4px 0 0; font-size:18px; }
+  code, pre, .mono { font-family: ui-monospace, Consolas, Menlo, monospace; }
+  .install { margin:28px 0; display:flex; gap:8px; align-items:stretch; flex-wrap:wrap; }
+  .install pre { flex:1; min-width:0; margin:0; padding:12px 14px; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow-x:auto; }
+  button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; }
+  button[aria-pressed="true"] { border-color: var(--fg); }
+  .demo { width:100%; border-radius:12px; border:1px solid var(--line); display:block; }
+  h2 { margin:48px 0 8px; font-size:24px; }
+  p.note { color:var(--dim); margin-top:0; }
+  .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin:16px 0; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .card b { display:block; font-size:24px; }
+  .filters { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
+  .signal { background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--low); border-radius:8px; padding:10px 12px; margin:8px 0; overflow-wrap:anywhere; }
+  .signal.high { border-left-color: var(--high); } .signal.medium { border-left-color: var(--medium); }
+  .signal .meta { font-size:13px; color:var(--dim); }
+  .sev { font-weight:700; text-transform:uppercase; font-size:12px; margin-right:6px; }
+  .high .sev { color:var(--high); } .medium .sev { color:var(--medium); } .low .sev { color:var(--low); }
+  table { width:100%; border-collapse: collapse; font-size:15px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .table-wrap { overflow-x:auto; }
+  .clean { color:var(--ok); font-weight:600; } .review { color:var(--medium); font-weight:600; }
+  footer { margin-top:56px; color:var(--dim); font-size:14px; }
+  a { color: var(--low); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.png" alt="">
+    <div>
+      <h1>star-tools-curator</h1>
+      <p class="tag">Audit your GitHub stars before Claude installs them.</p>
+    </div>
+  </header>
+
+  <div class="install">
+    <pre id="cmd">claude plugin install star-tools-curator --marketplace Arce33/star-tools-curator</pre>
+    <button id="copy" type="button">Copy</button>
+  </div>
+
+  <img class="demo" src="demo.gif" alt="Terminal recording: provenance check of a clean repo, then a scan of a sample malicious plugin that flags a hook, a remote MCP server, a credential read and hidden instructions.">
+
+  <h2>Live report: a sample malicious plugin</h2>
+  <p class="note">This is the real output of <code>scan.py</code> on the inert test fixture in <code>tests/fixtures/evil-plugin</code>. Filter by severity.</p>
+  <div class="cards" id="cards"></div>
+  <div class="filters" id="filters"></div>
+  <div id="signals"><p class="note">Loading…</p></div>
+
+  <h2>What a real run looks like</h2>
+  <p class="note">68 starred repos, names replaced. Nothing is installed before you approve the table.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Repo</th><th>Verdict</th><th>Finding</th><th>Proposal</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">example-org/design-skill</td><td class="clean">clean</td><td>plugin, no hooks</td><td>install in web projects</td></tr>
+      <tr><td class="mono">example-org/marketing-skills</td><td class="clean">clean</td><td>53 skills</td><td>copy 6 skills, not the plugin</td></tr>
+      <tr><td class="mono">example-org/memory-plugin</td><td class="review">review</td><td>hook on every tool call, reads the Claude Code token, telemetry</td><td>do not install</td></tr>
+      <tr><td class="mono">example-org/finance-platform</td><td class="review">review</td><td>old repo transferred to a 77-day-old account</td><td>do not use until confirmed</td></tr>
+      <tr><td class="mono">example-org/scraper-cli</td><td class="review">review</td><td>copies cookies from your real browser; PyPI name owned by someone else</td><td>do not record</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <footer>
+    <a href="https://github.com/Arce33/star-tools-curator">Source on GitHub</a> · MIT license ·
+    "Clean" means nothing worrying was found in what was reviewed; it is not a guarantee.
+  </footer>
+</main>
+<script>
+  document.getElementById("copy").addEventListener("click", async (event) => {
+    try { await navigator.clipboard.writeText(document.getElementById("cmd").textContent); event.target.textContent = "Copied"; }
+    catch (error) { event.target.textContent = "Select and copy"; }
+  });
+
+  const escape = (text) => String(text ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  fetch("sample-scan.json").then((r) => r.json()).then((report) => {
+    const c = report.components;
+    const cards = [["Hooks", c.hooks.length], ["MCP servers", c.mcp_servers.length], ["Install scripts", c.lifecycle_scripts.length],
+                   ["High", report.summary.high || 0], ["Medium", report.summary.medium || 0], ["Noise (tests/docs)", Object.values(report.noise_counts).reduce((a, b) => a + b, 0)]];
+    document.getElementById("cards").innerHTML = cards.map(([k, v]) => `<div class="card"><b>${v}</b>${k}</div>`).join("");
+    const levels = ["all", "high", "medium", "low"];
+    let current = "all";
+    const filters = document.getElementById("filters");
+    const render = () => {
+      filters.innerHTML = levels.map((l) => `<button type="button" data-level="${l}" aria-pressed="${l === current}">${l}</button>`).join("");
+      const rows = report.signals.filter((s) => current === "all" || s.severity === current);
+      document.getElementById("signals").innerHTML = rows.map((s) =>
+        `<div class="signal ${s.severity}"><span class="sev">${s.severity}</span><b>${escape(s.kind)}</b>
+         <div class="meta mono">${escape(s.file)}${s.line ? ":" + s.line : ""}</div><div class="mono">${escape(s.text)}</div></div>`).join("") || '<p class="note">No signals at this level.</p>';
+    };
+    filters.addEventListener("click", (event) => { if (event.target.dataset.level) { current = event.target.dataset.level; render(); } });
+    render();
+  }).catch(() => { document.getElementById("signals").innerHTML = '<p class="note">Could not load the sample report.</p>'; });
+</script>
+</body>
+</html>
