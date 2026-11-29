@@ -130,7 +130,7 @@ They live in `skills/star-tools-curator/scripts/`, use only the Python standard 
 python3 -I scripts/fetch_stars.py --out stars.jsonl      # or --list NAME, --user LOGIN, --awesome OWNER/REPO, --repo OWNER/REPO
 python3 -I scripts/provenance.py OWNER/REPO --npm PKG --pypi PKG
 python3 -I scripts/safe_clone.py OWNER/REPO --dest ./review/OWNER__REPO
-python3 -I scripts/scan.py ./review/OWNER__REPO --out scan.json
+python3 -I scripts/scan.py ./review/OWNER__REPO --out scan.json  # add --quiet for JSON only
 ```
 
 ## Files it writes

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static scan of a cloned repo. Reads files only; never runs anything.
 
-  scan.py DIR [--out report.json] [--include-noise]
+  scan.py DIR [--out report.json] [--include-noise] [--quiet]
 
 Lists what actually runs or gets installed in coding agents, whatever the
 agent: plugin and extension manifests (Claude Code, Codex, Gemini CLI),
@@ -360,15 +360,19 @@ def main():
     parser.add_argument("dir", help="cloned repo to scan")
     parser.add_argument("--out", help="write the JSON report here")
     parser.add_argument("--include-noise", action="store_true", help="treat tests/docs/examples like code")
+    parser.add_argument("--quiet", action="store_true", help="write only the JSON report (requires --out)")
     args = parser.parse_args()
+    if args.quiet and not args.out:
+        parser.error("--quiet requires --out")
     if not os.path.isdir(args.dir):
         sys.exit(f"not a directory: {args.dir}")
     result = to_dict(scan(args.dir, args.include_noise))
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             json.dump(result, handle, indent=2, ensure_ascii=False)
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    print(markdown(result))
+    if not args.quiet:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        print(markdown(result))
 
 
 if __name__ == "__main__":

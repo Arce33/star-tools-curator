@@ -1,7 +1,10 @@
 """Tests for scripts/scan.py. Run: python -m unittest discover -s tests -v"""
 import importlib.util
+import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -21,6 +24,32 @@ def run(path):
 
 def kinds(result, severity=None):
     return {s["kind"] for s in result["signals"] if severity is None or s["severity"] == severity}
+
+
+class ScanCliTest(unittest.TestCase):
+    def test_quiet_writes_json_without_printing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = os.path.join(temp_dir, "repo")
+            os.mkdir(directory)
+            report = os.path.join(temp_dir, "report.json")
+            command = [sys.executable, "-I", scan.__file__, directory, "--out", report]
+            normal = subprocess.run(command, capture_output=True, text=True, check=True)
+            self.assertTrue(normal.stdout)
+            with open(report, encoding="utf-8") as handle:
+                expected = json.load(handle)
+
+            quiet = subprocess.run([*command, "--quiet"], capture_output=True, text=True, check=True)
+            self.assertEqual(quiet.stdout, "")
+            with open(report, encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle), expected)
+
+    def test_quiet_requires_an_output_file(self):
+        result = subprocess.run(
+            [sys.executable, "-I", scan.__file__, FIXTURES, "--quiet"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--quiet requires --out", result.stderr)
 
 
 class EvilPluginTest(unittest.TestCase):
