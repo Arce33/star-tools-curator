@@ -8,6 +8,7 @@ Sources (pick one; default is your own stars):
   --user LOGIN       another user's public stars
   --awesome OWNER/R  every GitHub repo linked from that repo's README
   --repo OWNER/R     a single repo
+  --topic NAME       public repos with this topic, most-starred first
 """
 import argparse
 import base64
@@ -131,6 +132,26 @@ def awesome(full_name, limit):
     return out
 
 
+def topic_repos(name, limit):
+    if limit == 0:
+        return []
+    per_page = min(limit, 100)
+    repos = []
+    for offset in range(0, limit, per_page):
+        page = offset // per_page + 1
+        result = gh([
+            "api", "search/repositories", "-X", "GET",
+            "-f", f"q=topic:{name} is:public", "-f", "sort=stars",
+            "-F", f"per_page={per_page}", "-F", f"page={page}",
+            "--jq", ".items[] | " + REST_FIELDS,
+        ])
+        batch = json_lines(result)
+        repos.extend(batch)
+        if len(batch) < per_page:
+            break
+    return repos[:limit]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group()
@@ -138,7 +159,8 @@ def main():
     source.add_argument("--user", help="another user's public stars")
     source.add_argument("--awesome", help="OWNER/REPO whose README links the candidates")
     source.add_argument("--repo", help="a single OWNER/REPO")
-    parser.add_argument("--limit", type=int, default=50, help="max repos for --awesome (default 50)")
+    source.add_argument("--topic", help="public repos with this topic, most-starred first")
+    parser.add_argument("--limit", type=int, default=50, help="max repos for --awesome or --topic (default 50)")
     parser.add_argument("--out", help="write JSON Lines here instead of stdout")
     args = parser.parse_args()
 
@@ -148,6 +170,13 @@ def main():
         repos = awesome(args.awesome, args.limit)
     elif args.repo:
         repos = [one_repo(args.repo)]
+    elif args.topic is not None:
+        name = args.topic.strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,49}", name):
+            parser.error("--topic must be a GitHub topic name")
+        if not 0 <= args.limit <= 1000:
+            parser.error("--topic requires a limit from 0 to 1000")
+        repos = topic_repos(name, args.limit)
     else:
         repos = own_or_user_stars(args.user)
 
