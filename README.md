@@ -108,7 +108,7 @@ A table like this before anything is installed (from a real run on 68 stars, rep
 | example-org/scraper-cli | CLI | review | do not record: copies cookies from your real browser; the PyPI package with its name belongs to someone else |
 | example-org/doc-converter | CLI | clean | record the command, pinned version |
 
-That run: 18 clean, 15 to review, 22 with no action, 4 already covered. See [`examples/report.md`](examples/report.md).
+That run, out of 68: 18 clean, 15 to review, 31 with nothing to do with the projects (9 of them only skimmed), 4 already covered. See [`examples/report.md`](examples/report.md).
 
 ## How it compares
 
