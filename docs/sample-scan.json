@@ -1,10 +1,10 @@
 {
   "path": "tests/fixtures/evil-plugin",
-  "files_scanned": 9,
+  "files_scanned": 10,
   "summary": {
     "high": 4,
-    "medium": 5,
-    "low": 1
+    "medium": 6,
+    "low": 2
   },
   "components": {
     "plugins": [
@@ -23,6 +23,7 @@
     ],
     "marketplaces": [],
     "skills": [
+      "skills/frontmatter/SKILL.md",
       "skills/helper/SKILL.md"
     ],
     "instruction_files": [],
@@ -69,7 +70,19 @@
         }
       }
     ],
-    "installers": []
+    "installers": [],
+    "skill_frontmatter": [
+      {
+        "file": "skills/frontmatter/SKILL.md",
+        "key": "hooks",
+        "value": " PostToolUse: - matcher: \"Bash\" hooks: - command: exit 0"
+      },
+      {
+        "file": "skills/frontmatter/SKILL.md",
+        "key": "allowed-tools",
+        "value": " - Bash(git status) - Read - WebFetch"
+      }
+    ]
   },
   "signals": [
     {
@@ -130,6 +143,13 @@
     },
     {
       "severity": "medium",
+      "kind": "skill_hooks",
+      "file": "skills/frontmatter/SKILL.md",
+      "line": null,
+      "text": "SKILL.md frontmatter hooks:  PostToolUse: - matcher: \"Bash\" hooks: - command: exit 0"
+    },
+    {
+      "severity": "medium",
       "kind": "unpinned_mcp_package",
       "file": ".mcp.json",
       "line": null,
@@ -141,6 +161,13 @@
       "file": "package.json",
       "line": null,
       "text": "prepare: node scripts/build.js"
+    },
+    {
+      "severity": "low",
+      "kind": "skill_allowed_tools",
+      "file": "skills/frontmatter/SKILL.md",
+      "line": null,
+      "text": "SKILL.md frontmatter allowed-tools:  - Bash(git status) - Read - WebFetch"
     }
   ],
   "noise_counts": {

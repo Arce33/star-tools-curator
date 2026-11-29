@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
-- `scan.py` reports `allowed-tools` (low) and `hooks` (medium) declared in a skill's `SKILL.md` YAML frontmatter.
+The first release with contributions from the community. Thanks to @henrivalle and @Sakibpedia.
+
+- `scan.py` reports `allowed-tools` (low) and `hooks` (medium) declared in a skill's `SKILL.md` YAML frontmatter: a skill can widen its own permissions or register hooks just by being loaded. (#9, @Sakibpedia)
+- `fetch_stars.py --topic NAME` collects the most-starred public repos with a GitHub topic, such as `mcp-server` or `claude-skills`. (#8, @henrivalle)
+- `scan.py --quiet` writes only the JSON report, for agents that run many scans. (#7, @henrivalle)
 
 ## 0.2.0
 

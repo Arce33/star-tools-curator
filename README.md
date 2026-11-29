@@ -1,4 +1,4 @@
-﻿<p align="center">
+<p align="center">
   <img src="assets/icon.png" alt="" width="96">
 </p>
 
@@ -30,7 +30,7 @@ You star a repo, forget it, and months later paste its `curl | sh` into a termin
 
 `star-tools-curator` goes through your stars with you, **before** anything is installed:
 
-1. **Collects** your stars, one Star List, another user's stars, every repo linked from an awesome list, or a single repo URL.
+1. **Collects** your stars, one Star List, another user's stars, every repo linked from an awesome list, the top repos of a GitHub topic, or a single repo URL.
 2. **Matches** them to the projects you are working on, and tells you what overlaps with what you already have.
 3. **Checks provenance**: repos transferred to brand-new accounts, npm and PyPI packages with the same name but another author.
 4. **Reviews statically, without running anything**: hooks, MCP servers, plugin and extension manifests, install and lifecycle scripts, credential and cookie access, hidden instructions in `SKILL.md` and `AGENTS.md`, invisible characters.
@@ -78,6 +78,7 @@ Ask in your own words:
 - "Go through my 'AI tools' Star List."
 - "Should I install github.com/someone/some-skill?"
 - "Check the repos in awesome-mcp-servers that fit this project."
+- "Review the most-starred repos tagged mcp-server and tell me which fit this project."
 - "Undo what you installed from my stars."
 
 ## What it checks
