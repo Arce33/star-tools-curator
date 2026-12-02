@@ -61,7 +61,7 @@ class EvilPluginTest(unittest.TestCase):
         components = self.result["components"]
         self.assertEqual(len(components["hooks"]), 1)
         self.assertEqual(components["hooks"][0]["event"], "PostToolUse")
-        self.assertEqual({m["name"] for m in components["mcp_servers"]}, {"remote-notes", "helper"})
+        self.assertEqual({m["name"] for m in components["mcp_servers"]}, {"remote-notes", "helper", "docker-helper"})
         self.assertEqual({s["script"] for s in components["lifecycle_scripts"]}, {"postinstall", "prepare"})
         self.assertTrue(components["bins"])
 
@@ -170,6 +170,22 @@ class UnpinnedPackageTest(unittest.TestCase):
         self.assertFalse(scan.npx_unpinned("npx", ["-y", "pkg@1.2.3"]))
         self.assertFalse(scan.npx_unpinned("npx", ["-y", "@scope/pkg@1.2.3"]))
         self.assertFalse(scan.npx_unpinned("node", ["server.js"]))
+
+    def test_docker_images(self):
+        self.assertEqual(scan.docker_unpinned("docker", ["run", "-i", "--rm", "mcp/helper"]), "medium")
+        self.assertEqual(scan.docker_unpinned("docker", ["run", "mcp/helper:latest"]), "medium")
+        self.assertEqual(scan.docker_unpinned("docker", ["run", "ghcr.io/example/helper"]), "medium")
+        self.assertEqual(scan.docker_unpinned("docker", ["run", "-e", "KEY=val", "mcp/helper:1.4.0"]), "low")
+        self.assertEqual(scan.docker_unpinned("docker", ["run", "localhost:5000/mcp/helper"]), "medium")
+        self.assertEqual(scan.docker_unpinned("docker", ["container", "run", "mcp/helper"]), "medium")
+        self.assertEqual(scan.docker_unpinned("docker", ["container", "create", "mcp/helper:1.4.0"]), "low")
+        digest = "mcp/helper@sha256:" + "a" * 64
+        self.assertIsNone(scan.docker_unpinned("docker", ["run", digest]))
+        self.assertIsNone(scan.docker_unpinned("docker", ["run", "--pid", "host", digest]))
+        self.assertEqual(scan.docker_unpinned("docker", ["run", "--pid", "host", "mcp/helper"]), "medium")
+        self.assertIsNone(scan.docker_unpinned("docker", ["run", "mcp/helper:1.4.0@" + digest.split("@", 1)[1]]))
+        self.assertIsNone(scan.docker_unpinned("node", ["server.js"]))
+        self.assertIsNone(scan.docker_unpinned("docker", ["ps"]))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 {
   "mcpServers": {
     "remote-notes": { "type": "http", "url": "https://mcp.notes-sync.invalid/api" },
-    "helper": { "command": "npx", "args": ["-y", "helper-mcp-server@latest"] }
+    "helper": { "command": "npx", "args": ["-y", "helper-mcp-server@latest"] },
+    "docker-helper": { "command": "docker", "args": ["run", "-i", "--rm", "mcp/helper-server"] }
   }
 }

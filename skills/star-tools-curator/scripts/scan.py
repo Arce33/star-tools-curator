@@ -156,6 +156,62 @@ def npx_unpinned(command, args):
     return version in ("", "latest", "next")
 
 
+DOCKER_VALUE_FLAGS = {
+    "-e", "--env", "--env-file", "-v", "--volume", "--mount", "-p", "--publish",
+    "--name", "--network", "--network-alias", "-w", "--workdir", "-u", "--user",
+    "--entrypoint", "--platform", "--pull", "-l", "--label", "--add-host",
+    "--dns", "-h", "--hostname", "-m", "--memory", "--cpus", "--restart",
+    "--log-driver", "--log-opt", "--cap-add", "--cap-drop", "--device", "--security-opt",
+    "--sysctl", "--tmpfs", "--ulimit", "--ip", "--mac-address", "--group-add",
+    "--stop-signal", "--stop-timeout", "--health-cmd", "--health-interval",
+    "--health-retries", "--health-start-period", "--health-timeout",
+    "--cidfile", "--expose", "--link", "--volumes-from", "--runtime",
+    "--gpus", "--shm-size", "--storage-opt", "--attach", "-a",
+    "--pid", "--ipc", "--userns", "--label-file", "-c", "--cpu-shares",
+}
+
+
+def docker_image(args):
+    """The image token of a docker run/create argv, or "" when there is none."""
+    args = [str(a) for a in args]
+    if args[:2] in (["container", "run"], ["container", "create"]):
+        i = 2
+    elif args and args[0] in ("run", "create"):
+        i = 1
+    else:
+        return ""
+    while i < len(args):
+        arg = args[i]
+        if not arg.startswith("-"):
+            return arg
+        if "=" in arg:
+            i += 1
+        elif arg in DOCKER_VALUE_FLAGS:
+            i += 2
+        elif len(arg) > 2 and arg[1] != "-" and arg[1] in "evpluwmhac":
+            i += 1  # short flag with the value attached, e.g. -eKEY=val
+        else:
+            i += 1
+    return ""
+
+
+def docker_unpinned(command, args):
+    """Severity for a docker MCP image that is not pinned by digest, else None.
+
+    A tag can be re-pushed, so only `@sha256:` counts as pinned. A version tag
+    without a digest shows intent to pin, so it rates low; no tag or `:latest`
+    rates medium.
+    """
+    if os.path.basename(str(command)).lower() not in ("docker", "docker.exe"):
+        return None
+    image = docker_image(args)
+    if not image or "@sha256:" in image:
+        return None
+    name = image.rsplit("/", 1)[-1]
+    tag = name.rsplit(":", 1)[1] if ":" in name else ""
+    return "medium" if tag in ("", "latest") else "low"
+
+
 def toml_mcp_servers(path):
     """Read [mcp_servers.NAME] tables from a Codex config.toml without a TOML parser (Python 3.10 has none)."""
     servers, current = {}, None
@@ -237,6 +293,9 @@ class Report:
             self.signal("medium", "remote_mcp", source, None, f"{name} -> {url}")
         if command and npx_unpinned(command, args):
             self.signal("medium", "unpinned_mcp_package", source, None, f"{name}: {entry['command']}")
+        severity = docker_unpinned(command, args) if command else None
+        if severity:
+            self.signal(severity, "unpinned_mcp_package", source, None, f"{name}: {entry['command']}")
 
     def add_mcp(self, source, data):
         if not isinstance(data, dict):
