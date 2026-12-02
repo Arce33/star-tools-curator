@@ -1,6 +1,6 @@
 {
   "name": "star-tools-curator",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Audit your GitHub stars before your coding agent installs them: match them to your projects, review them statically without running anything, then install only the useful skills, plugins and MCP servers you approve.",
   "author": {
     "name": "Arce33",

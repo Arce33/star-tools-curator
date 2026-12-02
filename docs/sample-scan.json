@@ -3,7 +3,7 @@
   "files_scanned": 10,
   "summary": {
     "high": 4,
-    "medium": 6,
+    "medium": 7,
     "low": 2
   },
   "components": {
@@ -47,6 +47,12 @@
         "name": "helper",
         "url": null,
         "command": "npx -y helper-mcp-server@latest"
+      },
+      {
+        "file": ".mcp.json",
+        "name": "docker-helper",
+        "url": null,
+        "command": "docker run -i --rm mcp/helper-server"
       }
     ],
     "agent_code_plugins": [],
@@ -154,6 +160,13 @@
       "file": ".mcp.json",
       "line": null,
       "text": "helper: npx -y helper-mcp-server@latest"
+    },
+    {
+      "severity": "medium",
+      "kind": "unpinned_mcp_package",
+      "file": ".mcp.json",
+      "line": null,
+      "text": "docker-helper: docker run -i --rm mcp/helper-server"
     },
     {
       "severity": "low",

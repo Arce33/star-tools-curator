@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+Thanks to @yogeshchoudhary555.
+
+- `scan.py` flags MCP servers that run a Docker image not pinned by digest (`docker run`, `docker create` and their `docker container` forms). No tag or `:latest` is medium; a version tag without a digest is low, because a tag can be pushed again. Only an `@sha256:` digest counts as pinned. (#11, @yogeshchoudhary555)
+- The sample plugin in the live demo now includes a Docker MCP server, so the new check shows up there.
+- Security reports can now be sent privately from the repo's Security tab, as `SECURITY.md` describes.
+- Fixed the audit totals in the README so they add up to 68.
+
 ## 0.3.0
 
 The first release with contributions from the community. Thanks to @henrivalle and @Sakibpedia.

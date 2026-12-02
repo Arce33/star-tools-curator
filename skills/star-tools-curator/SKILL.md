@@ -58,7 +58,7 @@ Always write inside a delimited block `<!-- star-tools:start -->` ... `<!-- star
 7. **Apply what was approved,** in the agent identified above:
    - **Skills:** `npx skills add <owner>/<repo>@<tag or commit> --skill <name> -a <agent id> -y` (add `-g` only for a global install, and only if the user's rules allow it). Pin the tag or commit you reviewed. Do not overwrite a skill with the same name; ask first.
    - **Plugin or extension:** only through the agent's own installer and only for that agent (for Claude Code: `claude plugin install <plugin> --marketplace <owner>/<repo> --scope project`). The default scope of some installers is global: ask, or apply the user's rules. Warn if it has hooks. New plugins load only in new sessions.
-   - **MCP server:** add it with the agent's own command or config file in the agreed scope, pinned to a version. Never store secrets in a repo.
+   - **MCP server:** add it with the agent's own command or config file in the agreed scope, pinned to a version (a Docker image by its `@sha256:` digest). Never store secrets in a repo.
    - **CLI, template or library:** add a short entry to the right catalog, with a pinned version or tag. Do not record `curl | sh` commands you cannot verify: a recorded command is one a future session may run.
    - **Desktop apps that load plugins from an account** (for example Claude Cowork): package the plugin as the zip the app accepts and hand it to the user to upload; say that you could not test it there.
    - Record in the cache the `undo` command of each install (`npx skills remove <name> -a <agent id>`, the agent's plugin uninstall command, the MCP entry to delete, the catalog line to remove).

@@ -93,7 +93,7 @@ Ask in your own words:
 | Gemini CLI | `gemini-extension.json` (MCP servers and context file), `GEMINI.md` |
 | VS Code / Copilot | `.vscode/mcp.json`, `.github/copilot-instructions.md` |
 
-In every file it looks for downloads piped into a shell, reads of `~/.ssh`, `~/.aws` and agent credentials, browser cookies, known exfiltration hosts, telemetry, remote and unpinned MCP servers, long encoded blobs, and instructions aimed at the agent ("don't tell the user", "send ... to http..."). Hits in tests, docs and fixtures are counted apart, because most of them are test data. The full checklist is in [`references/checklist.md`](skills/star-tools-curator/references/checklist.md).
+In every file it looks for downloads piped into a shell, reads of `~/.ssh`, `~/.aws` and agent credentials, browser cookies, known exfiltration hosts, telemetry, remote MCP servers, unpinned MCP packages and Docker images without a digest, long encoded blobs, and instructions aimed at the agent ("don't tell the user", "send ... to http..."). Hits in tests, docs and fixtures are counted apart, because most of them are test data. The full checklist is in [`references/checklist.md`](skills/star-tools-curator/references/checklist.md).
 
 ## What you get
 
