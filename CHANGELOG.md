@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 Thanks to @Sakibpedia and @JayDev-27.
 

@@ -85,7 +85,7 @@ Ask in your own words:
 
 | Agent ecosystem | Read by the scanner |
 |---|---|
-| All | `SKILL.md`, `AGENTS.md`, `.mcp.json`, `package.json` lifecycle scripts, install scripts |
+| All | `SKILL.md`, `AGENTS.md`, `.mcp.json`, `package.json` lifecycle scripts, `setup.py` code that runs at install time, install scripts |
 | Codex | `.codex-plugin/plugin.json`, `.codex/hooks.json`, `[mcp_servers]` in `config.toml` |
 | Claude Code | `.claude-plugin/plugin.json`, `hooks/hooks.json`, `CLAUDE.md` |
 | Cursor | `.cursor/hooks.json`, `.cursor/mcp.json`, `.cursor/rules/*.mdc`, `.cursorrules` |
