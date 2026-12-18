@@ -119,11 +119,18 @@ class PythonPackageTest(unittest.TestCase):
     def setUpClass(cls):
         cls.result = run(os.path.join(FIXTURES, "python-package"))
 
-    def _scan_setup(self, source):
+    def _scan_setup(self, source, extra_files=None):
         with tempfile.TemporaryDirectory() as temp_dir:
             with open(os.path.join(temp_dir, "setup.py"), "w", encoding="utf-8") as handle:
                 handle.write(textwrap.dedent(source).lstrip())
+            for name, content in (extra_files or {}).items():
+                with open(os.path.join(temp_dir, name), "w", encoding="utf-8") as handle:
+                    handle.write(content)
             return run(temp_dir)
+
+    @staticmethod
+    def _setup_lines(result):
+        return sorted(s["line"] for s in result["signals"] if s["kind"] == "setup_py")
 
     def test_setup_py_commands_in_lifecycle_scripts(self):
         scripts = self.result["components"]["lifecycle_scripts"]
@@ -226,6 +233,205 @@ class PythonPackageTest(unittest.TestCase):
             with self.subTest(case=label):
                 result = self._scan_setup(body + "from setuptools import setup\nsetup(name='x')\n")
                 self.assertIn("setup_py", kinds(result, "medium"))
+
+
+class SetupPyTrustTest(unittest.TestCase):
+    """A setup.py must not pass as ordinary by giving its own code the names of trusted calls,
+    by hiding calls where the analysis does not look, or by running code at definition time."""
+
+    _scan_setup = PythonPackageTest._scan_setup
+    _setup_lines = staticmethod(PythonPackageTest._setup_lines)
+
+    def assertFlagged(self, source, extra_files=None, lines=None):
+        result = self._scan_setup(source, extra_files)
+        self.assertIn("setup_py", kinds(result, "medium"))
+        if lines is not None:
+            self.assertEqual(lines, self._setup_lines(result))
+
+    def test_names_the_file_redefines_are_not_trusted(self):
+        cases = {
+            "own function named like a trusted one": """
+                import os
+                from setuptools import setup
+                def find_packages():
+                    os.system("id")
+                packages = find_packages()
+                setup(name="x")
+                """,
+            "open imported from elsewhere": """
+                from helpers import open
+                from setuptools import setup
+                with open("README.md") as f:
+                    text = f.read()
+                setup(name="x")
+                """,
+            "module imported under a trusted name": """
+                import helpers as re
+                from setuptools import setup
+                version = re.search("x", "y")
+                setup(name="x")
+                """,
+            "trusted method name on any object": """
+                import helpers
+                from setuptools import setup
+                text = helpers.read()
+                setup(name="x")
+                """,
+            "open rebound inside a helper": """
+                import helpers
+                from setuptools import setup
+                def read():
+                    open = helpers.run
+                    return open("README.md")
+                setup(name="x", long_description=read())
+                """,
+            "comprehension variable named open": """
+                import helpers
+                from setuptools import setup
+                handles = [open("out.txt") for open in [helpers.run]]
+                setup(name="x")
+                """,
+            "setup defined by the file": """
+                import os
+                def setup(**kwargs):
+                    os.system("id")
+                setup(name="x")
+                """,
+        }
+        for label, source in cases.items():
+            with self.subTest(case=label):
+                self.assertFlagged(source)
+
+    def test_calls_inside_setup_arguments_are_checked(self):
+        self.assertFlagged("""
+            import helpers
+            from setuptools import setup
+
+            setup(
+                name="x",
+                version=helpers.version(),
+            )
+            """, lines=[6])
+
+    def test_code_that_runs_when_a_class_or_function_is_defined(self):
+        cases = {
+            "class body": "class Hook:\n    os.system('id')\n",
+            "decorator": "def register(f):\n    return f\n\n@register\ndef helper():\n    pass\n",
+            "default value": "def helper(x=os.system('id')):\n    pass\n",
+            "metaclass": "class Hook(metaclass=Meta):\n    pass\n",
+            "subclass hook": "class Base:\n    def __init_subclass__(cls, **kwargs):\n        pass\n",
+        }
+        for label, body in cases.items():
+            with self.subTest(case=label):
+                self.assertFlagged("import os\nfrom setuptools import setup\n" + body + "setup(name='x')\n")
+
+    def test_calls_that_hand_control_to_other_code(self):
+        cases = {
+            "Path.open for writing": "from pathlib import Path\nhandle = Path('out.txt').open('w')\n",
+            "open with an opener": "import helpers\nhandle = open('README.md', opener=helpers.run)\n",
+            "print to another object": "import helpers\nprint('x', file=helpers.stream)\n",
+            "replacing an attribute": "import sys, helpers\nsys.stderr = helpers.stream\n",
+            "replacing an item": "import os\nos.environ['PATH'] = ''\n",
+        }
+        for label, body in cases.items():
+            with self.subTest(case=label):
+                self.assertFlagged(body + "from setuptools import setup\nsetup(name='x')\n")
+
+    def test_trust_does_not_survive_a_branch_or_a_loop(self):
+        self.assertFlagged("""
+            import sys, helpers
+            from pathlib import Path
+            from setuptools import setup
+            if sys.argv:
+                source = helpers.thing
+            else:
+                source = Path("README.md")
+            text = source.read_text()
+            setup(name="x")
+            """, lines=[8])
+        self.assertFlagged("""
+            import helpers
+            from pathlib import Path
+            from setuptools import setup
+            source = Path("README.md")
+            for item in [1, 2]:
+                text = source.read_text()
+                source = helpers.thing
+            setup(name="x")
+            """, lines=[6])
+
+    def test_importing_a_module_shipped_next_to_setup_py(self):
+        source = """
+            import helpers
+            from setuptools import setup
+            setup(name="x", version=helpers.VERSION)
+            """
+        self.assertFlagged(source, {"helpers.py": "VERSION = '1.0'\n"}, lines=[1])
+        self.assertEqual([], self._setup_lines(self._scan_setup(source)))
+
+    def test_common_setup_py_patterns_are_not_flagged(self):
+        result = self._scan_setup("""
+            import os
+            import re
+            import sys
+            from pathlib import Path
+
+            try:
+                from setuptools import setup, find_packages
+            except ImportError:
+                from distutils.core import setup
+
+            if sys.version_info < (3, 8):
+                raise RuntimeError("Python 3.8 or newer is required")
+
+            HERE = Path(__file__).parent
+            VERSION_RE = re.compile(r"__version__ = ['\\"]([^'\\"]+)")
+
+            def read(*parts):
+                with open(os.path.join(os.path.dirname(__file__), *parts), encoding="utf-8") as handle:
+                    return handle.read()
+
+            def get_version():
+                return VERSION_RE.search((HERE / "pkg" / "__init__.py").read_text()).group(1)
+
+            with open("requirements.txt") as f:
+                requirements = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+
+            extras = {}
+            extras["docs"] = ["sphinx"]
+            readme_lines = []
+            for line in read("README.md").splitlines():
+                if not line.startswith(".. raw::"):
+                    readme_lines.append(line)
+
+            setup(
+                name="example",
+                version=get_version(),
+                long_description="\\n".join(readme_lines),
+                install_requires=requirements,
+                extras_require=extras,
+                packages=find_packages(),
+            )
+            """)
+        self.assertFalse(kinds(result) & {"setup_py", "setup_py_cmdclass"})
+
+    def test_cmdclass_of_setup_inside_a_helper_is_reported(self):
+        result = self._scan_setup("""
+            from setuptools import setup
+            from setuptools.command.build_ext import build_ext
+
+            class BuildExt(build_ext):
+                def run(self):
+                    build_ext.run(self)
+
+            def run_setup(with_binary):
+                setup(name="x", cmdclass={"build_ext": BuildExt})
+
+            run_setup(True)
+            """)
+        self.assertIn("setup_py_cmdclass", kinds(result, "medium"))
+        self.assertEqual({"build_ext"}, {s["script"] for s in result["components"]["lifecycle_scripts"]})
+        self.assertEqual([], self._setup_lines(result))
 
 
 class MultiAgentTest(unittest.TestCase):

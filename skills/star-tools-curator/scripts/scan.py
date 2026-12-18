@@ -241,131 +241,594 @@ def toml_mcp_servers(path):
     return servers
 
 
-def _call_name(node):
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    return ""
-
-
-def _is_setup_call(node):
-    return isinstance(node, ast.Call) and _call_name(node.func) == "setup"
-
+# setup.py runs when pip installs a package. The analysis below never runs it: it parses it
+# and accepts only statements that read files or compute values, through calls that resolve
+# (via the file's own imports) to a short list of functions that cannot run other code.
+# A name that the file defines or rebinds is never trusted for its usual meaning.
 
 _READ_ONLY_OPEN_MODES = frozenset({"r", "rb", "rt", "rU", "U", "Ur"})
+_OPEN_CALLS = frozenset({"open", "io.open", "codecs.open"})
+# Calls whose result is a path, file contents, a file listing or a match: methods may be called on it.
+_TRUSTED_RESULTS = frozenset({
+    "pathlib.Path", "setuptools.find_packages", "setuptools.find_namespace_packages",
+    "re.search", "re.match", "re.fullmatch", "re.findall", "re.compile", "str", "glob.glob", "os.listdir",
+})
+# Calls that cannot run other code, but whose result may hold any object passed to them.
+_SAFE_CALLS = _TRUSTED_RESULTS | frozenset({
+    "print", "list", "dict", "tuple", "set", "len", "int", "bool", "isinstance", "hasattr",
+    "os.environ.get", "os.getenv", "sys.exit", "sys.stderr.write", "sys.stdout.write",
+    "platform.system", "platform.machine", "platform.python_implementation", "sysconfig.get_config_var",
+    "setuptools.Extension", "distutils.core.Extension", "distutils.extension.Extension",
+    "RuntimeError", "SystemExit", "ImportError", "ValueError",
+})
+# Methods of strings, paths, files, regex patterns and matches that only read.
+_SAFE_METHODS = frozenset({
+    "read", "read_text", "readline", "readlines", "strip", "lstrip", "rstrip", "splitlines", "split",
+    "rsplit", "replace", "lower", "upper", "startswith", "endswith", "partition", "rpartition", "join",
+    "format", "encode", "decode", "search", "match", "fullmatch", "findall", "group", "groups",
+    "resolve", "joinpath", "exists", "is_file", "is_dir", "glob", "rglob", "iterdir", "as_posix",
+})
+# List methods allowed on a trusted list when what they add is trusted too.
+_GROW_METHODS = frozenset({"append", "extend"})
+_SETUP_CALLS = frozenset({"setuptools.setup", "distutils.core.setup", "numpy.distutils.core.setup",
+                          "skbuild.setup"})
+_SAFE_DECORATORS = frozenset({"staticmethod", "classmethod", "property"})
+# Methods that run when a class is subclassed, subscripted or used as an attribute, not when called.
+_CLASS_HOOKS = frozenset({"__init_subclass__", "__set_name__", "__class_getitem__"})
+_UNSAFE_NODES = (ast.Await, ast.Yield, ast.YieldFrom, ast.Lambda, ast.NamedExpr)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
 
 
-def _dotted_name(node):
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        parent = _dotted_name(node.value)
-        return f"{parent}.{node.attr}" if parent else ""
-    return ""
+def _scope_bindings(statements, params=()):
+    """Map each name bound in one scope to how it is bound: an import gives the qualified name it
+    brings in (``os.path.join``), a def or class gives its node, anything else gives None.
+    Function and class bodies are their own scopes and are not entered."""
+    bindings, star = {}, False
+
+    def add(name, origin):
+        bindings.setdefault(name, []).append(origin)
+
+    for name in params:
+        add(name, None)
+    stack = list(statements)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    add(alias.asname, alias.name)
+                else:
+                    top = alias.name.split(".")[0]
+                    add(top, top)
+        elif isinstance(node, ast.ImportFrom):
+            module = "." * node.level + (node.module or "")
+            for alias in node.names:
+                if alias.name == "*":
+                    star = True
+                else:
+                    add(alias.asname or alias.name, f"{module}.{alias.name}")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            add(node.name, node)
+            # Decorators, defaults and bases are evaluated in this scope; the body is not.
+            stack.extend(node.decorator_list)
+            if isinstance(node, ast.ClassDef):
+                stack.extend(node.bases)
+                stack.extend(keyword.value for keyword in node.keywords)
+            else:
+                stack.extend(d for d in node.args.defaults + node.args.kw_defaults if d is not None)
+            continue
+        elif isinstance(node, ast.Lambda):
+            continue
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            add(node.id, None)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            add(node.name, None)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            add(node.name, None)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            add(node.rest, None)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            for name in node.names:
+                add(name, None)
+        stack.extend(ast.iter_child_nodes(node))
+    return bindings, star
 
 
-def _is_read_only_open_call(call, os_path_names=frozenset()):
-    if not isinstance(call, ast.Call):
+def _stored_names(node):
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+
+
+def _handler_start(before, try_stmt, handler):
+    """Trusted names when an except block starts: the try block may have stopped anywhere, so
+    nothing it assigned can be counted on."""
+    assigned = set().union(*(_stored_names(s) for s in try_stmt.body)) if try_stmt.body else set()
+    return before - assigned - {handler.name}
+
+
+class _Scope:
+    """Names bound in one scope (bindings None: the module) and which of them hold trusted values:
+    paths, file contents, matches, or containers of those."""
+
+    def __init__(self, bindings=None, parent=None, safe=()):
+        self.bindings, self.parent, self.safe = bindings, parent, set(safe)
+        self.returns_trusted = True  # in a function: every `return` gives a trusted value
+
+    def child(self, bindings):
+        return _Scope(bindings, self)
+
+    def is_safe(self, name):
+        scope = self
+        while scope is not None:
+            if scope.bindings is None or name in scope.bindings:
+                return name in scope.safe
+            scope = scope.parent
         return False
-    dotted = _dotted_name(call.func)
-    is_path_open = (
-        isinstance(call.func, ast.Attribute)
-        and call.func.attr == "open"
-        and _is_simple_expr(call.func.value, os_path_names)
-        and (
-            _dotted_name(call.func.value) in ("Path", "pathlib.Path")
-            or any(
-                isinstance(n, ast.Call)
-                and _dotted_name(n.func) in ("Path", "pathlib.Path")
-                for n in ast.walk(call.func.value)
-            )
-        )
-    )
-    if dotted not in ("open", "io.open", "codecs.open") and not is_path_open:
-        return False
-    mode_node = call.args[1] if len(call.args) >= 2 else None
-    for kw in call.keywords:
-        if kw.arg == "mode":
-            mode_node = kw.value
-        elif kw.arg is None:
-            return False  # **kwargs could pass write mode dynamically
-    if mode_node is None:
-        return True
-    return (
-        isinstance(mode_node, ast.Constant)
-        and isinstance(mode_node.value, str)
-        and mode_node.value in _READ_ONLY_OPEN_MODES
-    )
 
 
-def _is_safe_setup_call(call, os_path_names=frozenset()):
-    if any(kw.arg is None for kw in call.keywords):
-        return False
-    if _is_read_only_open_call(call, os_path_names):
-        return True
-    dotted = _dotted_name(call.func)
-    if dotted in (
-        "find_packages",
-        "setuptools.find_packages",
-        "find_namespace_packages",
-        "setuptools.find_namespace_packages",
-        "Path",
-        "pathlib.Path",
-        "re.search",
-        "re.match",
-        "re.fullmatch",
-        "re.findall",
-        "re.compile",
-    ) or dotted.startswith("os.path.") or dotted in os_path_names:
-        return True
-    if isinstance(call.func, ast.Attribute) and call.func.attr in (
-        "read",
-        "read_text",
-        "strip",
-        "lstrip",
-        "rstrip",
-        "splitlines",
-        "group",
-        "groups",
-        "resolve",
-    ):
-        return _is_simple_expr(call.func.value, os_path_names)
-    return False
+class _SetupPyAnalyzer:
+    def __init__(self, tree, base_dir):
+        self.bindings, self.star_import = _scope_bindings(tree.body)
+        for node in ast.walk(tree):  # `global x` inside a function rebinds the module's x
+            if isinstance(node, (ast.Global, ast.Nonlocal)):
+                for name in node.names:
+                    self.bindings.setdefault(name, []).append(None)
+        self.base_dir = base_dir
+        self.safe_functions = set()
+        self.trusted_functions = set()  # safe functions whose every `return` gives a trusted value
+        self.module_constants = set()  # bound once, to a trusted value: usable inside functions
+        self.commands, self.dynamic, self.lines, self.recorded = [], False, [], set()
+        self._calls = {}  # (call node, scope) -> safe: each call is judged once
 
+    # Names --------------------------------------------------------------------------------
 
-def _is_simple_expr(node, os_path_names=frozenset()):
-    """True when an expression uses only constants, lookups, or allowlisted read-only calls."""
-    unsafe = (ast.Await, ast.Yield, ast.YieldFrom, ast.Lambda, ast.NamedExpr,
-              ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    for child in ast.walk(node):
-        if isinstance(child, unsafe):
+    def resolve(self, name, scope):
+        """The qualified names a name can refer to, or None when the file binds it to anything else."""
+        while scope is not None and scope.bindings is not None:
+            if name in scope.bindings:
+                return self._imports_only(scope.bindings[name])
+            scope = scope.parent
+        if self.star_import:
+            return None
+        origins = self.bindings.get(name)
+        if not origins:
+            return frozenset({name})  # a builtin, or undefined
+        return self._imports_only(origins)
+
+    @staticmethod
+    def _imports_only(origins):
+        return frozenset(origins) if all(isinstance(origin, str) for origin in origins) else None
+
+    def qualified(self, node, scope):
+        if isinstance(node, ast.Name):
+            return self.resolve(node.id, scope)
+        if isinstance(node, ast.Attribute):
+            base = self.qualified(node.value, scope)
+            return frozenset(f"{name}.{node.attr}" for name in base) if base else None
+        return None
+
+    def is_local_variable(self, name, scope):
+        """A name this file only ever assigns to: not an import, a def or a class."""
+        origins = None
+        while scope is not None and scope.bindings is not None:
+            if name in scope.bindings:
+                origins = scope.bindings[name]
+                break
+            scope = scope.parent
+        if origins is None:
+            origins = self.bindings.get(name)
+        return bool(origins) and all(origin is None for origin in origins)
+
+    def is_local_function(self, node, scope):
+        """A module-level function of this file whose body only reads files."""
+        if not isinstance(node, ast.Name):
             return False
-        if isinstance(child, ast.Call) and not _is_safe_setup_call(child, os_path_names):
+        while scope is not None and scope.bindings is not None:
+            if node.id in scope.bindings:
+                return False
+            scope = scope.parent
+        origins = self.bindings.get(node.id) or []
+        return not self.star_import and len(origins) == 1 and origins[0] in self.safe_functions
+
+    def imports_local_module(self, stmt):
+        """Importing a module that ships next to setup.py runs its code at install time."""
+        if isinstance(stmt, ast.ImportFrom):
+            if stmt.level:
+                return True
+            modules = [stmt.module or ""]
+        else:
+            modules = [alias.name for alias in stmt.names]
+        for module in modules:
+            top = module.split(".")[0]
+            if top and (os.path.isfile(os.path.join(self.base_dir, top + ".py"))
+                        or os.path.isdir(os.path.join(self.base_dir, top))):
+                return True
+        return False
+
+    # Expressions --------------------------------------------------------------------------
+
+    @staticmethod
+    def read_only(call, mode_index):
+        if any(isinstance(arg, ast.Starred) for arg in call.args) or any(k.arg is None for k in call.keywords):
+            return False  # the mode could come through *args or **kwargs
+        mode = call.args[mode_index] if len(call.args) > mode_index else None
+        for keyword in call.keywords:
+            if keyword.arg == "mode":
+                mode = keyword.value
+        if mode is None:
+            return True
+        return isinstance(mode, ast.Constant) and isinstance(mode.value, str) and mode.value in _READ_ONLY_OPEN_MODES
+
+    def is_read_only_open(self, call, scope):
+        if not isinstance(call, ast.Call):
             return False
-    return True
+        names = self.qualified(call.func, scope)
+        if names and names <= _OPEN_CALLS:
+            # open() calls `opener` (8th argument), a function of the caller's choice.
+            if len(call.args) > 7 or any(keyword.arg == "opener" for keyword in call.keywords):
+                return False
+            return self.read_only(call, 1) and self.safe_arguments(call, scope)
+        if isinstance(call.func, ast.Attribute) and call.func.attr == "open":  # Path(...).open(mode)
+            return (self.safe_value(call.func.value, scope) and self.read_only(call, 0)
+                    and self.safe_arguments(call, scope))
+        return False
 
+    def safe_arguments(self, call, scope):
+        values = [arg.value if isinstance(arg, ast.Starred) else arg for arg in call.args]
+        return all(self.safe_expr(value, scope) for value in values + [k.value for k in call.keywords])
 
-def _is_simple_statement(stmt, os_path_names=frozenset()):
-    if isinstance(stmt, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+    def safe_call(self, call, scope):
+        """True when the callee and every argument are safe; judged once per call and scope."""
+        key = (call, scope)
+        if key not in self._calls:
+            self._calls[key] = self._safe_call(call, scope)
+        return self._calls[key]
+
+    def _safe_call(self, call, scope):
+        if self.is_read_only_open(call, scope):
+            return True
+        names = self.qualified(call.func, scope)
+        if names and names <= _SETUP_CALLS:  # setup() inside a helper function
+            self.record_setup(call)
+            return all(self.safe_expr(value, scope) for value in _setup_values(call))
+        if names and all(name in _SAFE_CALLS or name.startswith("os.path.") for name in names):
+            if "print" in names:  # print() calls file.write(): only on the real stdout or stderr
+                for keyword in call.keywords:
+                    if keyword.arg in ("file", None):
+                        target = self.qualified(keyword.value, scope)
+                        if not target or not target <= {"sys.stdout", "sys.stderr"}:
+                            return False
+            return self.safe_arguments(call, scope)
+        if self.is_local_function(call.func, scope):
+            return self.safe_arguments(call, scope)
+        func = call.func
+        if isinstance(func, ast.Attribute) and self.safe_value(func.value, scope):
+            if func.attr in _SAFE_METHODS:
+                return self.safe_arguments(call, scope)
+            if func.attr in _GROW_METHODS:  # the list stays trusted only if what it gets is trusted
+                return not call.keywords and all(self.safe_value(arg, scope) for arg in call.args)
+        return False
+
+    def trusted_result(self, call, scope):
+        """Calls that return a path, file contents or a match, never an object passed to them."""
+        if not self.safe_call(call, scope):
+            return False
+        if self.is_read_only_open(call, scope):
+            return True
+        names = self.qualified(call.func, scope)
+        if names and all(name in _TRUSTED_RESULTS or name.startswith("os.path.") for name in names):
+            return True
+        if self.is_local_function(call.func, scope):
+            return self.bindings[call.func.id][0] in self.trusted_functions
+        func = call.func
+        return isinstance(func, ast.Attribute) and func.attr in _SAFE_METHODS and self.safe_value(func.value, scope)
+
+    def safe_value(self, node, scope):
+        """Trusted values: paths, file contents and matches, and containers of those. Only these
+        may receive method calls, since any other object could run code in its methods."""
+        if isinstance(node, ast.Constant):
+            return True
+        if isinstance(node, ast.Name):
+            if node.id == "__file__":
+                return self.resolve(node.id, scope) == frozenset({"__file__"})
+            return scope.is_safe(node.id)
+        if isinstance(node, ast.Call):
+            return self.trusted_result(node, scope)
+        if isinstance(node, ast.Attribute):
+            return self.safe_value(node.value, scope)
+        if isinstance(node, ast.Subscript):
+            return self.safe_value(node.value, scope) and self.safe_expr(node.slice, scope)
+        if isinstance(node, ast.BinOp):
+            return self.safe_value(node.left, scope) and self.safe_value(node.right, scope)
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return all(self.safe_value(e.value if isinstance(e, ast.Starred) else e, scope) for e in node.elts)
+        if isinstance(node, ast.Dict):
+            return all((k is None or self.safe_value(k, scope)) and self.safe_value(v, scope)
+                       for k, v in zip(node.keys, node.values))
+        if isinstance(node, ast.JoinedStr):
+            return self.safe_expr(node, scope)
+        return False
+
+    def safe_expr(self, node, scope):
+        """True when evaluating the expression only reads files or computes values."""
+        if isinstance(node, _COMPREHENSIONS):
+            return self.safe_comprehension(node, scope)
+        if isinstance(node, _UNSAFE_NODES):
+            return False
+        if isinstance(node, ast.Call):
+            return self.safe_call(node, scope)  # checks the callee and every argument
+        return all(self.safe_expr(child, scope) for child in ast.iter_child_nodes(node))
+
+    def safe_comprehension(self, node, scope):
+        names = {name for generator in node.generators for name in _stored_names(generator.target)}
+        inner = scope.child({name: [None] for name in names})
+        for generator in node.generators:
+            if generator.is_async or not self.safe_expr(generator.iter, inner):
+                return False
+            if self.safe_value(generator.iter, inner):
+                inner.safe |= _stored_names(generator.target)
+            if not all(self.safe_expr(condition, inner) for condition in generator.ifs):
+                return False
+        parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+        return all(self.safe_expr(part, inner) for part in parts)
+
+    # Statements ---------------------------------------------------------------------------
+
+    def safe_definition(self, node, scope):
+        """Decorators, default values and annotations run when a function is defined."""
+        for decorator in node.decorator_list:
+            names = self.qualified(decorator, scope)
+            if not names or not names <= _SAFE_DECORATORS:
+                return False
+        args = node.args
+        evaluated = [d for d in args.defaults + args.kw_defaults if d is not None]
+        evaluated += [a.annotation for a in args.posonlyargs + args.args + args.kwonlyargs if a.annotation]
+        evaluated += [a.annotation for a in (args.vararg, args.kwarg) if a is not None and a.annotation]
+        if node.returns:
+            evaluated.append(node.returns)
+        return all(self.safe_expr(value, scope) for value in evaluated)
+
+    def safe_class(self, node, scope):
+        """A class body runs when the class is defined; decorators, metaclasses and class hooks run too."""
+        if node.decorator_list or node.keywords:
+            return False
+        if not all(self.safe_expr(base, scope) for base in node.bases):
+            return False
+        if any(isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name in _CLASS_HOOKS
+               for stmt in node.body):
+            return False
+        inner = scope.child(_scope_bindings(node.body)[0])
+        return all(self.safe_statement(stmt, inner) for stmt in node.body)
+
+    def safe_function_body(self, node):
+        """True when calling this module-level function only reads files."""
+        if not isinstance(node, ast.FunctionDef) or node.decorator_list:
+            return False
+        if any(isinstance(n, (ast.Global, ast.Nonlocal, ast.Yield, ast.YieldFrom)) for n in ast.walk(node)):
+            return False
+        args = node.args
+        params = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+        params += [a.arg for a in (args.vararg, args.kwarg) if a is not None]
+        module = _Scope(safe=self.module_constants)
+        scope = _Scope(_scope_bindings(node.body, params)[0], module)
+        if not all(self.safe_statement(stmt, scope) for stmt in node.body):
+            return False
+        if scope.returns_trusted:
+            self.trusted_functions.add(node)
         return True
-    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
-        return True  # module docstring
-    if isinstance(stmt, ast.Assign):
-        return (_is_simple_expr(stmt.value, os_path_names)
-                and all(_is_simple_expr(target, os_path_names) for target in stmt.targets))
-    if isinstance(stmt, ast.AnnAssign):
-        value_ok = stmt.value is None or _is_simple_expr(stmt.value, os_path_names)
-        return (value_ok
-                and _is_simple_expr(stmt.annotation, os_path_names)
-                and _is_simple_expr(stmt.target, os_path_names))
-    return False
+
+    def item_targets(self, targets, scope):
+        """For assignment or `del` targets: the local lists and dicts whose items they set, or None
+        when a target sets an attribute or an item of anything else (sys.stderr = ..., os.environ[...])."""
+        containers = set()
+        for target in targets:
+            for node in ast.walk(target):
+                if isinstance(node, ast.Attribute):
+                    return None
+                if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                    if not (isinstance(node.value, ast.Name) and self.is_local_variable(node.value.id, scope)
+                            and self.safe_expr(node.slice, scope)):
+                        return None
+                    containers.add(node.value.id)
+        return containers
+
+    def safe_with(self, stmt, scope):
+        """A `with` that only opens files for reading; its file handles become trusted values."""
+        if not isinstance(stmt, ast.With):
+            return False
+        for item in stmt.items:
+            if not self.is_read_only_open(item.context_expr, scope):
+                return False
+            if item.optional_vars is not None and not isinstance(item.optional_vars, ast.Name):
+                return False
+        scope.safe |= {item.optional_vars.id for item in stmt.items if item.optional_vars is not None}
+        return True
+
+    def safe_statement(self, stmt, scope):
+        """True when running the statement only reads files or computes values. Tracks trusted values."""
+        ok = self._safe_statement(stmt, scope)
+        if not ok:
+            scope.safe -= _stored_names(stmt)
+        return ok
+
+    def _safe_statement(self, stmt, scope):
+        if isinstance(stmt, ast.Pass):
+            return True
+        if isinstance(stmt, ast.Expr):
+            return self.safe_expr(stmt.value, scope)
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            scope.safe -= {alias.asname or alias.name.split(".")[0] for alias in stmt.names}
+            return not self.imports_local_module(stmt)
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            scope.safe.discard(stmt.name)
+            return self.safe_definition(stmt, scope)
+        if isinstance(stmt, ast.ClassDef):
+            scope.safe.discard(stmt.name)
+            return self.safe_class(stmt, scope)
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            names = set().union(*(_stored_names(target) for target in targets))
+            containers = self.item_targets(targets, scope)
+            evaluated = [stmt.value] if stmt.value is not None else []
+            if isinstance(stmt, ast.AnnAssign):
+                evaluated.append(stmt.annotation)
+            ok = containers is not None and all(self.safe_expr(node, scope) for node in evaluated)
+            trusted = ok and stmt.value is not None and self.safe_value(stmt.value, scope)
+            if trusted and all(isinstance(target, ast.Name) for target in targets):
+                scope.safe |= names
+            else:
+                scope.safe -= names
+            if not trusted:
+                scope.safe -= containers or set()  # a list or dict now holding an untrusted object
+            return ok
+        if isinstance(stmt, ast.Delete):
+            containers = self.item_targets(stmt.targets, scope)
+            scope.safe -= set().union(*(_stored_names(target) for target in stmt.targets))
+            scope.safe -= {t.id for t in stmt.targets if isinstance(t, ast.Name)}
+            return containers is not None
+        if isinstance(stmt, ast.For):
+            if not self.safe_expr(stmt.iter, scope) or self.item_targets([stmt.target], scope) != set():
+                return False
+            before = set(scope.safe)
+            loop_trusted = self.safe_value(stmt.iter, scope)
+            assigned = _stored_names(stmt)
+            scope.safe = before - assigned
+            if loop_trusted:
+                scope.safe |= _stored_names(stmt.target)
+            if not all(self.safe_statement(s, scope) for s in stmt.body):
+                return False
+            scope.safe = before - assigned  # the body may run any number of times, or stop at a break
+            return all(self.safe_statement(s, scope) for s in stmt.orelse)
+        if isinstance(stmt, (ast.Break, ast.Continue)):
+            return True
+        if isinstance(stmt, ast.AugAssign):
+            if not isinstance(stmt.target, ast.Name):
+                return False
+            ok = self.safe_expr(stmt.value, scope)
+            if not (ok and scope.is_safe(stmt.target.id) and self.safe_value(stmt.value, scope)):
+                scope.safe.discard(stmt.target.id)
+            return ok
+        if isinstance(stmt, ast.With):
+            return self.safe_with(stmt, scope) and all(self.safe_statement(s, scope) for s in stmt.body)
+        if isinstance(stmt, ast.If):
+            if not self.safe_expr(stmt.test, scope):
+                return False
+            before = set(scope.safe)
+            if not all(self.safe_statement(s, scope) for s in stmt.body):
+                return False
+            after_body, scope.safe = scope.safe, before
+            if not all(self.safe_statement(s, scope) for s in stmt.orelse):
+                return False
+            scope.safe = after_body & scope.safe  # trusted only if trusted on both branches
+            return True
+        if isinstance(stmt, ast.Try):
+            if not all(handler.type is None or self.safe_expr(handler.type, scope) for handler in stmt.handlers):
+                return False
+            before = set(scope.safe)
+            if not all(self.safe_statement(s, scope) for s in stmt.body + stmt.orelse):
+                return False
+            ends = [scope.safe]
+            for handler in stmt.handlers:
+                scope.safe = _handler_start(before, stmt, handler)
+                if not all(self.safe_statement(s, scope) for s in handler.body):
+                    return False
+                ends.append(scope.safe)
+            scope.safe = set.intersection(*ends)
+            return all(self.safe_statement(s, scope) for s in stmt.finalbody)
+        if isinstance(stmt, ast.Raise):
+            return all(part is None or self.safe_expr(part, scope) for part in (stmt.exc, stmt.cause))
+        if isinstance(stmt, ast.Assert):
+            return all(part is None or self.safe_expr(part, scope) for part in (stmt.test, stmt.msg))
+        if isinstance(stmt, ast.Return):
+            if stmt.value is not None and not self.safe_value(stmt.value, scope):
+                scope.returns_trusted = False
+            return stmt.value is None or self.safe_expr(stmt.value, scope)
+        return False
+
+    # Module -------------------------------------------------------------------------------
+
+    def is_setup_call(self, node, scope):
+        if not isinstance(node, ast.Call):
+            return False
+        names = self.qualified(node.func, scope)
+        return bool(names) and names <= _SETUP_CALLS
+
+    def record_setup(self, call):
+        """Report the cmdclass of every setup() call once, wherever it is in the file."""
+        if call in self.recorded:
+            return
+        self.recorded.add(call)
+        found, is_dynamic = _cmdclass_info(call)
+        self.commands.extend(found)
+        self.dynamic = self.dynamic or is_dynamic
+
+    def check_setup(self, call, scope):
+        self.record_setup(call)
+        for value in _setup_values(call):
+            if not self.safe_expr(value, scope):
+                self.lines.append(value.lineno)
+
+    def visit(self, statements, scope):
+        """Record the line of every module-level statement that can run code at install time."""
+        for stmt in statements:
+            if isinstance(stmt, ast.Expr) and self.is_setup_call(stmt.value, scope):
+                self.check_setup(stmt.value, scope)
+            elif isinstance(stmt, ast.Assign) and self.is_setup_call(stmt.value, scope):
+                self.check_setup(stmt.value, scope)
+                scope.safe -= _stored_names(stmt)
+            elif isinstance(stmt, ast.With) and self.safe_with(stmt, scope):
+                self.visit(stmt.body, scope)
+            elif isinstance(stmt, ast.If):
+                if not self.safe_expr(stmt.test, scope):
+                    self.lines.append(stmt.lineno)
+                before = set(scope.safe)
+                self.visit(stmt.body, scope)
+                after_body, scope.safe = scope.safe, before
+                self.visit(stmt.orelse, scope)
+                scope.safe = after_body & scope.safe  # trusted only if trusted on both branches
+            elif isinstance(stmt, ast.For):
+                if not self.safe_expr(stmt.iter, scope) or self.item_targets([stmt.target], scope) != set():
+                    self.lines.append(stmt.lineno)
+                before = set(scope.safe)
+                loop_trusted = self.safe_value(stmt.iter, scope)
+                assigned = _stored_names(stmt)
+                scope.safe = before - assigned
+                if loop_trusted:
+                    scope.safe |= _stored_names(stmt.target)
+                self.visit(stmt.body, scope)
+                scope.safe = before - assigned  # the body may run any number of times, or stop at a break
+                self.visit(stmt.orelse, scope)
+            elif isinstance(stmt, ast.Try):
+                if not all(h.type is None or self.safe_expr(h.type, scope) for h in stmt.handlers):
+                    self.lines.append(stmt.lineno)
+                before = set(scope.safe)
+                self.visit(stmt.body, scope)
+                self.visit(stmt.orelse, scope)
+                ends = [scope.safe]
+                for handler in stmt.handlers:
+                    scope.safe = _handler_start(before, stmt, handler)
+                    self.visit(handler.body, scope)
+                    ends.append(scope.safe)
+                scope.safe = set.intersection(*ends)
+                self.visit(stmt.finalbody, scope)
+            elif self.safe_statement(stmt, scope):
+                if isinstance(stmt, ast.FunctionDef) and self.safe_function_body(stmt):
+                    self.safe_functions.add(stmt)
+                for name in _stored_names(stmt) & scope.safe:
+                    if len(self.bindings.get(name, ())) == 1:
+                        self.module_constants.add(name)
+            else:
+                self.lines.append(stmt.lineno)
 
 
-def _is_safe_with_item(item, os_path_names=frozenset()):
-    return (_is_read_only_open_call(item.context_expr, os_path_names)
-            and _is_simple_expr(item.context_expr, os_path_names)
-            and (item.optional_vars is None or _is_simple_expr(item.optional_vars, os_path_names)))
+def _setup_values(call):
+    """The expressions a setup() call evaluates, except a non-literal cmdclass (reported on its own)."""
+    values = [arg.value if isinstance(arg, ast.Starred) else arg for arg in call.args]
+    for keyword in call.keywords:
+        if keyword.arg != "cmdclass":
+            values.append(keyword.value)
+        elif isinstance(keyword.value, ast.Dict):
+            values.extend(keyword.value.values)
+    return values
 
 
 def _cmdclass_info(call):
@@ -380,17 +843,17 @@ def _cmdclass_info(call):
         for key in keyword.value.keys:
             if isinstance(key, ast.Constant) and isinstance(key.value, str):
                 commands.append(key.value)
-            elif key is not None:
-                dynamic = True  # **mapping or computed key
+            else:
+                dynamic = True  # computed key or **mapping
     return commands, dynamic
 
 
 def analyze_setup_py(path):
     """Parse setup.py without running it.
 
-    Returns (cmdclass commands, dynamic cmdclass, module-level statement lines).
-    Ordinary setup.py files only import, assign simple values, define
-    functions/classes and call setup(); anything else runs at install time.
+    Returns (cmdclass commands, dynamic cmdclass, lines of module-level code that runs at
+    install time). Ordinary setup.py files import, read their README and version, define
+    functions and classes and call setup(); anything else is reported.
     """
     try:
         with open(path, encoding="utf-8", errors="replace") as handle:
@@ -399,43 +862,18 @@ def analyze_setup_py(path):
         return [], False, []
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return [], False, []
-
-    commands, dynamic, module_lines = [], False, []
-    os_path_names = set()
-
-    def visit(statements):
-        nonlocal dynamic
-        for stmt in statements:
-            if isinstance(stmt, ast.ImportFrom) and stmt.module == "os.path":
-                for alias in stmt.names:
-                    if alias.name != "*":
-                        os_path_names.add(alias.asname or alias.name)
-            if _is_simple_statement(stmt, os_path_names):
-                continue
-            if isinstance(stmt, ast.With) and all(_is_safe_with_item(item, os_path_names) for item in stmt.items):
-                visit(stmt.body)
-                continue
-            if isinstance(stmt, ast.Expr) and _is_setup_call(stmt.value):
-                found, is_dynamic = _cmdclass_info(stmt.value)
-                commands.extend(found)
-                dynamic = dynamic or is_dynamic
-                continue
-            if (isinstance(stmt, ast.If) and not stmt.orelse
-                    and isinstance(stmt.test, ast.Compare)
-                    and isinstance(stmt.test.left, ast.Name)
-                    and stmt.test.left.id == "__name__"
-                    and len(stmt.test.comparators) == 1
-                    and isinstance(stmt.test.comparators[0], ast.Constant)
-                    and stmt.test.comparators[0].value == "__main__"):
-                # Conventional main guard: inspect its body with the same rules.
-                visit(stmt.body)
-                continue
-            module_lines.append(stmt.lineno)
-
-    visit(tree.body)
-    return list(dict.fromkeys(commands)), dynamic, module_lines
+    analyzer = _SetupPyAnalyzer(tree, os.path.dirname(path))
+    try:
+        module = _Scope()
+        analyzer.visit(tree.body, module)
+        for node in ast.walk(tree):  # setup() calls in code the visit did not reach, such as helpers
+            if analyzer.is_setup_call(node, module):
+                analyzer.record_setup(node)
+    except RecursionError:
+        return [], False, [1]  # too deeply nested to analyze: read it by hand
+    return list(dict.fromkeys(analyzer.commands)), analyzer.dynamic, list(dict.fromkeys(analyzer.lines))
 
 
 class Report:

@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- `scan.py` parses `setup.py` with `ast` and reports install-time code under lifecycle scripts: custom `cmdclass` commands such as `install`, `develop` and `egg_info` (including non-literal `cmdclass`), plus non-trivial module-level statements beyond imports, simple assignments, definitions and `setup(...)`.
+Thanks to @Sakibpedia and @JayDev-27.
+
+- `scan.py` reads `setup.py`, which pip runs when it installs a package, without running it. Under lifecycle scripts it reports custom `cmdclass` commands such as `install`, `develop` and `egg_info` (also a non-literal `cmdclass`, or one passed to `setup()` from a helper function), and every module-level statement that can run code at install time. Reading the README or the version, `os.path`, `find_packages()` and similar read-only steps are not reported. (#10, @Sakibpedia; #13, @JayDev-27)
+- A call in `setup.py` counts as read-only only when it resolves, through the file's own imports, to a known read-only function; a name the file defines or rebinds is not trusted. Arguments to `setup()`, class bodies, decorators, default values and imports of modules shipped next to `setup.py` are checked too.
 
 ## 0.4.0
 
