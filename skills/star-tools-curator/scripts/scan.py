@@ -253,24 +253,119 @@ def _is_setup_call(node):
     return isinstance(node, ast.Call) and _call_name(node.func) == "setup"
 
 
-def _is_simple_expr(node):
-    """True when an expression contains nothing that runs code at parse time."""
-    unsafe = (ast.Call, ast.Await, ast.Yield, ast.YieldFrom, ast.Lambda, ast.NamedExpr,
+_READ_ONLY_OPEN_MODES = frozenset({"r", "rb", "rt", "rU", "U", "Ur"})
+
+
+def _dotted_name(node):
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _dotted_name(node.value)
+        return f"{parent}.{node.attr}" if parent else ""
+    return ""
+
+
+def _is_read_only_open_call(call, os_path_names=frozenset()):
+    if not isinstance(call, ast.Call):
+        return False
+    dotted = _dotted_name(call.func)
+    is_path_open = (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "open"
+        and _is_simple_expr(call.func.value, os_path_names)
+        and (
+            _dotted_name(call.func.value) in ("Path", "pathlib.Path")
+            or any(
+                isinstance(n, ast.Call)
+                and _dotted_name(n.func) in ("Path", "pathlib.Path")
+                for n in ast.walk(call.func.value)
+            )
+        )
+    )
+    if dotted not in ("open", "io.open", "codecs.open") and not is_path_open:
+        return False
+    mode_node = call.args[1] if len(call.args) >= 2 else None
+    for kw in call.keywords:
+        if kw.arg == "mode":
+            mode_node = kw.value
+        elif kw.arg is None:
+            return False  # **kwargs could pass write mode dynamically
+    if mode_node is None:
+        return True
+    return (
+        isinstance(mode_node, ast.Constant)
+        and isinstance(mode_node.value, str)
+        and mode_node.value in _READ_ONLY_OPEN_MODES
+    )
+
+
+def _is_safe_setup_call(call, os_path_names=frozenset()):
+    if any(kw.arg is None for kw in call.keywords):
+        return False
+    if _is_read_only_open_call(call, os_path_names):
+        return True
+    dotted = _dotted_name(call.func)
+    if dotted in (
+        "find_packages",
+        "setuptools.find_packages",
+        "find_namespace_packages",
+        "setuptools.find_namespace_packages",
+        "Path",
+        "pathlib.Path",
+        "re.search",
+        "re.match",
+        "re.fullmatch",
+        "re.findall",
+        "re.compile",
+    ) or dotted.startswith("os.path.") or dotted in os_path_names:
+        return True
+    if isinstance(call.func, ast.Attribute) and call.func.attr in (
+        "read",
+        "read_text",
+        "strip",
+        "lstrip",
+        "rstrip",
+        "splitlines",
+        "group",
+        "groups",
+        "resolve",
+    ):
+        return _is_simple_expr(call.func.value, os_path_names)
+    return False
+
+
+def _is_simple_expr(node, os_path_names=frozenset()):
+    """True when an expression uses only constants, lookups, or allowlisted read-only calls."""
+    unsafe = (ast.Await, ast.Yield, ast.YieldFrom, ast.Lambda, ast.NamedExpr,
               ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return not any(isinstance(child, unsafe) for child in ast.walk(node))
+    for child in ast.walk(node):
+        if isinstance(child, unsafe):
+            return False
+        if isinstance(child, ast.Call) and not _is_safe_setup_call(child, os_path_names):
+            return False
+    return True
 
 
-def _is_simple_statement(stmt):
+def _is_simple_statement(stmt, os_path_names=frozenset()):
     if isinstance(stmt, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return True
     if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
         return True  # module docstring
     if isinstance(stmt, ast.Assign):
-        return _is_simple_expr(stmt.value) and all(_is_simple_expr(target) for target in stmt.targets)
+        return (_is_simple_expr(stmt.value, os_path_names)
+                and all(_is_simple_expr(target, os_path_names) for target in stmt.targets))
     if isinstance(stmt, ast.AnnAssign):
-        value_ok = stmt.value is None or _is_simple_expr(stmt.value)
-        return value_ok and _is_simple_expr(stmt.annotation) and _is_simple_expr(stmt.target)
+        value_ok = stmt.value is None or _is_simple_expr(stmt.value, os_path_names)
+        return (value_ok
+                and _is_simple_expr(stmt.annotation, os_path_names)
+                and _is_simple_expr(stmt.target, os_path_names))
     return False
+
+
+def _is_safe_with_item(item, os_path_names=frozenset()):
+    return (_is_read_only_open_call(item.context_expr, os_path_names)
+            and _is_simple_expr(item.context_expr, os_path_names)
+            and (item.optional_vars is None or _is_simple_expr(item.optional_vars, os_path_names)))
 
 
 def _cmdclass_info(call):
@@ -308,11 +403,19 @@ def analyze_setup_py(path):
         return [], False, []
 
     commands, dynamic, module_lines = [], False, []
+    os_path_names = set()
 
     def visit(statements):
         nonlocal dynamic
         for stmt in statements:
-            if _is_simple_statement(stmt):
+            if isinstance(stmt, ast.ImportFrom) and stmt.module == "os.path":
+                for alias in stmt.names:
+                    if alias.name != "*":
+                        os_path_names.add(alias.asname or alias.name)
+            if _is_simple_statement(stmt, os_path_names):
+                continue
+            if isinstance(stmt, ast.With) and all(_is_safe_with_item(item, os_path_names) for item in stmt.items):
+                visit(stmt.body)
                 continue
             if isinstance(stmt, ast.Expr) and _is_setup_call(stmt.value):
                 found, is_dynamic = _cmdclass_info(stmt.value)

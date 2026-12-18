@@ -182,6 +182,51 @@ class PythonPackageTest(unittest.TestCase):
                 self.assertIn({"file": "setup.py", "script": "setup.py",
                                "command": "custom cmdclass defined dynamically"}, scripts)
 
+    def test_ordinary_metadata_and_version_reading_is_not_flagged(self):
+        result = self._scan_setup("""
+            import codecs
+            import io
+            import os
+            import pathlib
+            import re
+            from setuptools import find_packages, setup
+
+            here = os.path.abspath(os.path.dirname(__file__))
+            with open(os.path.join(here, "README.md"), encoding="utf-8") as f:
+                long_description = f.read()
+
+            with io.open(os.path.join(here, "CHANGES.md"), "r", encoding="utf-8") as ch:
+                changes = ch.read()
+
+            text = (pathlib.Path(__file__).resolve().parent / "pkg" / "__init__.py").read_text(encoding="utf-8")
+            version = re.search(r'__version__\\s*=\\s*["\\']([^"\\']+)["\\']', text).group(1)
+            other = codecs.open(os.path.join(here, "NOTICE"), "rb").read()
+
+            setup(
+                name="example",
+                version=version,
+                long_description=long_description,
+                packages=find_packages(exclude=("tests",)),
+            )
+            """)
+        self.assertFalse(kinds(result) & {"setup_py", "setup_py_cmdclass"})
+        self.assertEqual([], result["components"]["lifecycle_scripts"])
+
+    def test_suspicious_setup_calls_and_write_open_stay_flagged(self):
+        cases = [
+            ("os.system", "import os\nos.system('id')\n"),
+            ("subprocess", "import subprocess\nsubprocess.run(['id'])\n"),
+            ("urllib", "import urllib.request\ndata = urllib.request.urlopen('https://example.com').read()\n"),
+            ("requests", "import requests\nresp = requests.get('https://example.com')\n"),
+            ("write_open", "with open('out.txt', 'w', encoding='utf-8') as f:\n    data = 'x'\n"),
+            ("append_open", "f = open('out.txt', mode='a')\n"),
+            ("nested_in_read_with", "with open('README.md', encoding='utf-8') as f:\n    os.system('id')\n"),
+        ]
+        for label, body in cases:
+            with self.subTest(case=label):
+                result = self._scan_setup(body + "from setuptools import setup\nsetup(name='x')\n")
+                self.assertIn("setup_py", kinds(result, "medium"))
+
 
 class MultiAgentTest(unittest.TestCase):
     """Formats of agents other than Claude Code: Codex, Cursor, OpenCode, Gemini CLI."""
