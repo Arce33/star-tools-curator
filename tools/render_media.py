@@ -9,12 +9,15 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
 import textwrap
 
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "skills", "star-tools-curator", "scripts")
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from fixture_files import materialize  # noqa: E402
 BG, PANEL, FG, DIM = (13, 17, 23), (22, 27, 34), (230, 237, 243), (125, 133, 144)
 GREEN, YELLOW, RED, BLUE = (63, 185, 80), (210, 153, 34), (248, 81, 73), (88, 166, 255)
 
@@ -30,8 +33,8 @@ def font(size, bold=False):
     return ImageFont.load_default()
 
 
-def capture(args):
-    proc = subprocess.run([sys.executable, "-I", *args], capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
+def capture(args, cwd=ROOT):
+    proc = subprocess.run([sys.executable, "-I", *args], capture_output=True, text=True, encoding="utf-8", cwd=cwd)
     return proc.stdout
 
 
@@ -54,7 +57,9 @@ def provenance_lines():
 
 
 def scan_lines():
-    out = capture([os.path.join(SCRIPTS, "scan.py"), "tests/fixtures/evil-plugin"]).splitlines()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        materialize("evil-plugin", temp_dir)
+        out = capture([os.path.join(SCRIPTS, "scan.py"), "evil-plugin"], cwd=temp_dir).splitlines()
     keep = [l for l in out if l.startswith(("Files scanned", "- Plugins", "  - hook", "  - MCP", "- **high**"))]
     lines = []
     for line in keep:
@@ -80,7 +85,7 @@ def demo_gif(path):
     mono, mono_b, title_f = font(17), font(17, True), font(15, True)
     scenes = [
         ("python3 -I scripts/provenance.py microsoft/markitdown --pypi markitdown", provenance_lines()),
-        ("python3 -I scripts/scan.py tests/fixtures/evil-plugin", scan_lines()),
+        ("python3 -I scripts/scan.py evil-plugin", scan_lines()),
     ]
     frames, durations = [], []
 

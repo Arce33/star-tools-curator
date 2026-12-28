@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The sample repos in `tests/fixtures/` are stored with a `.fixture` suffix on every file, because a skill directory had listed three of them as real skills. The tests restore the real names in a temporary folder before scanning, and a new test fails if a `SKILL.md` appears outside `skills/star-tools-curator/`. The scanner itself does not change.
+
 ## 0.5.0
 
 Thanks to @Sakibpedia and @JayDev-27.
