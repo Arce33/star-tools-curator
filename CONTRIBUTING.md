@@ -33,13 +33,13 @@ If you touch `.claude-plugin/`, also run `claude plugin validate .`.
 | `skills/star-tools-curator/SKILL.md` | The instructions the agent follows |
 | `skills/star-tools-curator/references/checklist.md` | The manual review checklist |
 | `skills/star-tools-curator/scripts/` | `fetch_stars.py`, `provenance.py`, `safe_clone.py`, `scan.py` |
-| `tests/fixtures/` | Inert sample repos: `evil-plugin` imitates a malicious plugin, `multi-agent` holds Codex, Cursor, OpenCode and Gemini formats |
+| `tests/fixtures/` | Inert sample repos: `evil-plugin` imitates a malicious plugin, `multi-agent` holds Codex, Cursor, OpenCode and Gemini formats. Every file name ends in `.fixture` |
 | `tools/` | `build_plugin.py` (Cowork package) and `render_media.py` (demo GIF and images) |
 | `docs/` | The live demo page (GitHub Pages) |
 
 ## Adding a detection
 
-1. Add an inert sample to `tests/fixtures/` that shows the pattern. Use placeholder hosts (`.invalid`, `example.com`) and make sure nothing in it can run by accident (start scripts with `exit 0`).
+1. Add an inert sample to `tests/fixtures/` that shows the pattern. Use placeholder hosts (`.invalid`, `example.com`) and make sure nothing in it can run by accident (start scripts with `exit 0`). Add `.fixture` to every file name (`SKILL.md.fixture`), so that skill directories do not import the sample as a real skill; the tests restore the real names in a temporary folder with `materialize()`. To scan a sample by hand, run `python3 tests/fixture_files.py evil-plugin DEST` and scan the folder it prints.
 2. Add the pattern in `scan.py` with a severity: `high` for clear danger, `medium` for sensitive but legitimate, `low` for things worth a look.
 3. Add a test in `tests/test_scan.py` that fails without your change.
 4. Check it does not flood real repos with noise: run `scan.py` on two or three popular plugins and mention the result in the pull request.

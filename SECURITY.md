@@ -17,4 +17,4 @@ If you find a way to make the scanner miss something dangerous, or a way for a r
 
 ## Test fixtures
 
-`tests/fixtures/evil-plugin/` imitates a malicious plugin so the tests can check that the scanner flags it. Every file in it is inert: it is never installed or executed, and its URLs point to reserved or placeholder hosts.
+`tests/fixtures/evil-plugin/` imitates a malicious plugin so the tests can check that the scanner flags it. Every file in it is inert: it is never installed or executed, and its URLs point to reserved or placeholder hosts. Its files are stored with a `.fixture` suffix so that skill directories do not list them as real skills or plugins.
